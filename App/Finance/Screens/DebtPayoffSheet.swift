@@ -1,238 +1,149 @@
 import FinanceCore
 import SwiftUI
 
-/// Interactive arithmetic payoff calculator for tracked debts (transparent loan math, no investment advice).
 struct DebtPayoffSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.privacyMasked) private var privacyMasked
-    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: AppSession
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var loans: [PayoffLoan] = []
+    @State private var extra = 10000.0
+    @State private var windfall = false
+    @State private var order = PayoffOrder.avalanche
+    @State private var chosen = ""
+    @State private var detail: DebtEntry?
 
-    @State private var selectedIndex = 0
-    @State private var annualRate: Double = 15.0
-    @State private var monthlyPayment: Double = 15000
-    @State private var extraPayment: Double = 10000
-
-    private var activeData: FinanceData? {
-        session.resolvedData(from: model)
-    }
-
-    private var debts: [DebtEntry] {
-        activeData?.effectiveDebts ?? []
-    }
-
-    private var currentDebt: DebtEntry? {
-        guard debts.indices.contains(selectedIndex) else { return debts.first }
-        return debts[selectedIndex]
-    }
-
-    private var startMonth: String {
-        String(session.today.prefix(7))
+    private var debts: [DebtEntry] { session.resolvedData(from: model)?.effectiveDebts ?? [] }
+    private var baseline: PayoffPlan { PayoffPlan.simulate(loans, order: order, first: chosen) }
+    private var proposal: PayoffPlan {
+        PayoffPlan.simulate(loans, order: order, extra: windfall ? 0 : Int(extra),
+                            windfall: windfall ? Int(extra) : 0, first: chosen)
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: Theme.cardSpacing) {
-                    if let debt = currentDebt {
-                        if debts.count > 1 {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(Array(debts.enumerated()), id: \.offset) { idx, entry in
-                                        FilterChip(title: entry.name, isSelected: idx == selectedIndex) {
-                                            selectedIndex = idx
-                                            loadDefaults(for: entry)
-                                        }
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 23) {
+                    if !session.privacyMasked && !loans.isEmpty {
+                        let current = baseline
+                        let plan = proposal
+                        header
+                        simulator(current, plan: plan)
+                        ForEach(loans.indices, id: \.self) { i in
+                            if loans.indices.contains(i) { loan(i, plan: plan) }
                         }
-
-                        let comparison = SpendingInsights.compareDebtPayoff(
-                            balance: debt.balance,
-                            annualRatePercent: annualRate,
-                            basePayment: Int(monthlyPayment.rounded()),
-                            extraPayment: Int(extraPayment.rounded()),
-                            startMonth: startMonth
-                        )
-
-                        summaryCard(debt: debt, comparison: comparison)
-                        controlsCard(debt: debt)
-                        comparisonCard(comparison: comparison)
-                    } else {
-                        StateCard(
-                            kind: .empty,
-                            title: "No debts recorded",
-                            message: "When debt balances are in your data file, you can model payoff timelines here."
-                        )
+                        Text("Estimates use fixed monthly payments and rates, with no new borrowing. Released payments roll to the next balance. Check the assumptions for each account.")
+                            .foregroundStyle(Theme.muted).font(.footnote)
+                    } else if !session.privacyMasked {
+                        ContentUnavailableView("No debt balances", systemImage: "creditcard")
                     }
-                }
-                .verticalScrollPage()
+                }.verticalScrollPage()
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .background(Theme.page)
-            .navigationTitle("Payoff calculator")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+            .scrollDismissesKeyboard(.interactively).background(Theme.page)
+            .navigationTitle("Debt & credit").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onChange(of: debts, initial: true) { _, latest in
+                loans = latest.map(PayoffLoan.init(debt:))
+                chosen = loans.first?.id ?? ""
             }
-            .onAppear {
-                if let first = currentDebt {
-                    loadDefaults(for: first)
-                }
+            .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
+                if let detail, !session.privacyMasked { DebtDetailSheet(debt: detail) }
             }
         }
     }
 
-    private func summaryCard(debt: DebtEntry, comparison: DebtPayoffComparison) -> some View {
-        HeroVaultCard(accentTint: Theme.heroCoral) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    SectionLabel(debt.name, symbol: "percent", color: Theme.heroInkMuted)
-                    Spacer()
-                    QuietTag("Estimate", tone: .hero)
-                }
-                HeroMoneyText(amount: debt.balance, color: Theme.heroInk)
-                Text("Monthly interest at \(String(format: "%.1f", annualRate))% is about \(MaskedMoney.yen(comparison.baseline.firstMonthInterest, masked: privacyMasked)) right now.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.heroInkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Kicker("Outstanding · Estimate")
+            Figure(amount: loans.reduce(0) { $0 + $1.balance }, size: 49)
+            DetailLine(label: "Interest this month · Est.", value: Money.yen(loans.reduce(0) { $0 + $1.interest }),
+                       tint: Theme.warnText).font(.subheadline)
         }
     }
 
-    private func controlsCard(debt: DebtEntry) -> some View {
-        let maxBase = max(50_000.0, Double(debt.balance) / 2.0)
-        return FinanceCard {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionLabel("Assumptions", symbol: "slider.horizontal.3")
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Annual rate")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink2)
-                        Spacer()
-                        Text(String(format: "%.1f%%", annualRate))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.ink)
-                    }
-                    Slider(value: $annualRate, in: 0...20, step: 0.5)
-                        .tint(Theme.accent)
+    private func simulator(_ base: PayoffPlan, plan: PayoffPlan) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Payoff lab").font(.title2.bold())
+            Picker("Amount type", selection: $windfall) {
+                Text("Monthly extra").tag(false)
+                Text("Windfall").tag(true)
+            }.pickerStyle(.segmented)
+            DetailLine(label: windfall ? "Pay now" : "Add each month", value: Money.yen(Int(extra)), tint: Theme.accent)
+                .contentTransition(.numericText())
+            Slider(value: $extra, in: 0...100000, step: 1000)
+                .accessibilityLabel("Extra payment in yen").accessibilityValue(Money.yen(Int(extra)))
+            Picker("Order", selection: $order) {
+                ForEach(PayoffOrder.allCases, id: \.self) { strategy in Text(strategy.rawValue).tag(strategy) }
+            }.pickerStyle(.menu)
+            if order == .custom {
+                Picker("Pay first", selection: $chosen) {
+                    ForEach(loans) { debt in Text(debt.id).tag(debt.id) }
                 }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Base monthly payment")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink2)
-                        Spacer()
-                        Text(MaskedMoney.yen(Int(monthlyPayment.rounded()), masked: privacyMasked))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.ink)
-                    }
-                    Slider(value: $monthlyPayment, in: 5_000...maxBase, step: 1_000)
-                        .tint(Theme.accent)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Extra each month")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink2)
-                        Spacer()
-                        Text("+\(MaskedMoney.yen(Int(extraPayment.rounded()), masked: privacyMasked))")
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.good)
-                    }
-                    Slider(value: $extraPayment, in: 0...100_000, step: 1_000)
-                        .tint(Theme.good)
-                }
+            } else {
+                Text(order == .avalanche ? "Highest interest rate first" : "Smallest balance first")
+                    .foregroundStyle(Theme.muted).font(.footnote)
             }
-        }
-    }
-
-    private func comparisonCard(comparison: DebtPayoffComparison) -> some View {
-        FinanceCard {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionLabel("Projected payoff", symbol: "calendar.badge.checkmark")
-
-                if let baseMonths = comparison.baseline.monthsToPayoff,
-                   let baseInterest = comparison.baseline.totalInterest
-                {
-                    LedgerRow(
-                        title: "At \(MaskedMoney.yen(comparison.baseline.monthlyPayment, masked: privacyMasked))/mo",
-                        detail: comparison.baseline.payoffMonth.map { "Paid off around \(DayText.month($0)) · interest \(MaskedMoney.yen(baseInterest, masked: privacyMasked))" },
-                        value: "\(baseMonths) mo",
-                        accessibilityValue: "\(baseMonths) months",
-                        valueColor: Theme.ink
-                    )
+            Divider()
+            if let months = plan.months, let interest = plan.interest {
+                if let normal = base.months, let cost = base.interest {
+                    let gain = normal - months
+                    Text(gain >= 0 ? "\(gain) months sooner" : "\(abs(gain)) more months")
+                        .font(.title.bold()).monospacedDigit().contentTransition(.numericText())
+                    DetailLine(label: cost >= interest ? "Estimated interest saved" : "Additional interest",
+                               value: Money.yen(abs(cost - interest)), tint: cost >= interest ? Theme.good : Theme.bad)
+                        .contentTransition(.numericText())
+                    payoffLine("Current", months: normal, maximum: max(1, normal, months), color: Theme.muted)
+                    payoffLine("What if", months: months, maximum: max(1, normal, months), color: Theme.accent)
                 } else {
-                    Text("At \(MaskedMoney.yen(comparison.baseline.monthlyPayment, masked: privacyMasked))/mo, payment does not exceed monthly interest (\(MaskedMoney.yen(comparison.baseline.firstMonthInterest, masked: privacyMasked))).")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.bad)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Current payments do not clear the balance within 50 years.")
+                    DetailLine(label: "Estimated payoff", value: "\(months) months")
                 }
-
-                if extraPayment > 0 {
-                    HairlineDivider()
-                    if let accMonths = comparison.accelerated.monthsToPayoff,
-                       let accInterest = comparison.accelerated.totalInterest
-                    {
-                        LedgerRow(
-                            title: "With +\(MaskedMoney.yen(Int(extraPayment.rounded()), masked: privacyMasked))/mo (\(MaskedMoney.yen(comparison.accelerated.monthlyPayment, masked: privacyMasked))/mo)",
-                            detail: comparison.accelerated.payoffMonth.map { "Paid off around \(DayText.month($0)) · interest \(MaskedMoney.yen(accInterest, masked: privacyMasked))" },
-                            value: "\(accMonths) mo",
-                            accessibilityValue: "\(accMonths) months",
-                            valueColor: Theme.good,
-                            emphasized: true
-                        )
-
-                        if let monthsSaved = comparison.monthsSaved, let interestSaved = comparison.interestSaved {
-                            HStack(spacing: 10) {
-                                MetricWell(tint: Theme.good) {
-                                    Text("Time saved")
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(Theme.muted)
-                                    Text("\(monthsSaved) \(monthsSaved == 1 ? "month" : "months")")
-                                        .font(.headline.weight(.bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Theme.good)
-                                }
-                                MetricWell(tint: Theme.good) {
-                                    Text("Interest saved")
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(Theme.muted)
-                                    Text(MaskedMoney.yen(interestSaved, masked: privacyMasked))
-                                        .font(.headline.weight(.bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Theme.good)
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
-                    }
-                }
-
-                Text("Arithmetic estimate assuming fixed monthly payments and no new borrowing.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Check the rates and payments below. No payoff within 50 years at this pace.")
+                    .foregroundStyle(Theme.warnText)
             }
+        }
+        .padding(18).background(Theme.surface, in: RoundedRectangle(cornerRadius: 24))
+        .animation(.snappy(duration: 0.2), value: plan.months)
+        .sensoryFeedback(.selection, trigger: plan.months)
+    }
+
+    private func payoffLine(_ name: String, months: Int, maximum: Int, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            DetailLine(label: name, value: "\(months) months").font(.subheadline)
+            ProgressView(value: Double(months), total: Double(maximum)).tint(color).accessibilityHidden(true)
         }
     }
 
-    private func loadDefaults(for debt: DebtEntry) {
-        annualRate = SpendingInsights.extractAnnualRate(from: debt.lines) ?? 15.0
-        let extractedPayment = SpendingInsights.extractMonthlyPayment(from: debt.lines)
-            ?? max(10_000, Int((Double(debt.balance) * 0.05 / 1000.0).rounded() * 1000.0))
-        monthlyPayment = Double(max(5_000, extractedPayment))
-        extraPayment = 10_000
+    private func loan(_ index: Int, plan: PayoffPlan) -> some View {
+        let value = loans[index]
+        return VStack(alignment: .leading, spacing: 12) {
+            Button { detail = debts.first { $0.name == value.id } } label: {
+                DetailLine(label: value.id, value: Money.yen(value.balance), tint: Theme.accent)
+            }
+            if let limit = debts.first(where: { $0.name == value.id })?.limit, limit > 0 {
+                let utilization = Double(value.balance) / Double(limit)
+                ProgressView(value: min(1, utilization)).tint(utilization >= 0.9 ? Theme.bad : utilization > 0.6 ? Theme.warn : Theme.accent)
+                    .accessibilityLabel("Credit used")
+                Text("\(Int(utilization * 100))% of \(Money.yen(limit)) used").font(.footnote).foregroundStyle(Theme.muted)
+            }
+            if plan.firstPayment.indices.contains(index) {
+                DetailLine(label: "First month · Est.", value: Money.yen(plan.firstPayment[index]))
+            }
+            DisclosureGroup("Payment and rate") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Monthly payment in yen").font(.subheadline)
+                    TextField("Payment", value: $loans[index].payment, format: .number)
+                        .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    let rate = Binding<Double>(get: { Double(loans[index].rateBPS) / 100 },
+                                               set: { loans[index].rateBPS = Int((min(100, max(0, $0)) * 100).rounded()) })
+                    Text("Annual interest rate (%)").font(.subheadline)
+                    TextField("Rate", value: rate, format: .number)
+                        .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                    Text("Simulation only. Missing payment or rate defaults to zero.").font(.caption).foregroundStyle(Theme.muted)
+                }.padding(.vertical, 10)
+            }
+            Divider()
+        }
     }
 }

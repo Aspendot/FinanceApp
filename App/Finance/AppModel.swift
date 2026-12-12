@@ -341,6 +341,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func review(_ cards: [ReviewQueueItem], category: CategoryPair?, remember: Bool, note: String?) async throws -> TriageEdit {
+        var result: TriageEdit?
+        try await persistModificationsAndPush { edits in
+            result = TriageEdit.apply(cards, category: category, remember: remember, note: note, to: &edits)
+        }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        return result
+    }
+
+    func undoReview(_ edit: TriageEdit) async throws {
+        try await persistModificationsAndPush { edit.undo(in: &$0) }
+    }
+
     func markReviewed(keys: [String], dismissing alertID: String? = nil) async throws {
         guard !keys.isEmpty else { return }
         try await persistModificationsAndPush { mods in
@@ -409,9 +422,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func recordTransfer(source: String, amount: Int, note: String) async throws {
+    func recordTransfer(source: String, amount: Int, other: String = "", note: String) async throws {
         let transfer = BankMovement(source: source, amount: amount, recordedAt: JST.timestamp(Date()), note: note)
-        try await persistModificationsAndPush { $0.bankMovements.append(transfer) }
+        try await persistModificationsAndPush { edits in
+            edits.bankMovements.append(transfer)
+            if !other.isEmpty && other != source {
+                edits.bankMovements.append(BankMovement(source: other, amount: -amount, recordedAt: transfer.recordedAt, note: note))
+            }
+        }
     }
 
     func undoTransfer(_ id: UUID) async throws {

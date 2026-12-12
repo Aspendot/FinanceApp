@@ -98,7 +98,9 @@ struct PaymentsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let data = activeData {
+                if privacyMasked {
+                    ScrollView { PrivateCanvas().verticalScrollPage() }.background(Theme.page)
+                } else if let data = activeData {
                     let screen = resolvedScreen(for: data)
                     if screen.periods.isEmpty {
                         ScrollView(.vertical) {

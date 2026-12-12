@@ -2,7 +2,7 @@ name: iOS screenshots
 
 on:
   push:
-    branches: ["neon/**"]
+    branches: [main, "neon/**"]
   pull_request:
   workflow_dispatch:
 
@@ -260,23 +260,18 @@ jobs:
             echo "Captured ${out} (${last_stats})"
           }
 
-          for screen in now payments months months-cycle more targets ask runway review quick-add debt-payoff scan-receipt scanner-settings check-balance bank-transfer; do
-            capture "${screen}-light" "$screen" light large
+          for screen in now account check-balance review runway what-if months-cycle debt-payoff payments; do
+            capture "$screen-light" "$screen" light large
+            capture "$screen-dark" "$screen" dark large
+            capture "$screen-light-ax5" "$screen" light accessibility-extra-extra-extra-large
+            capture "$screen-dark-masked" "$screen" dark large
           done
-
-          for screen in now payments months runway review more check-balance bank-transfer; do
-            capture "${screen}-dark" "$screen" dark large
+          for screen in months more targets ask quick-add scan-receipt scanner-settings bank-transfer; do
+            capture "$screen-light" "$screen" light large
           done
-
           capture "now-light-masked" now light large
-          capture "payments-dark-masked" payments dark large
-          capture "months-light-masked" months light large
-          capture "runway-light-masked" runway light large
-          capture "now-light-ax5" now light accessibility-extra-extra-extra-large
-          capture "payments-light-ax5" payments light accessibility-extra-extra-extra-large
-          capture "months-light-ax5" months light accessibility-extra-extra-extra-large
-          capture "check-balance-light-ax5" check-balance light accessibility-extra-extra-extra-large
-          capture "runway-light-ax5" runway light accessibility-extra-extra-extra-large
+          capture "more-dark" more dark large
+          capture "bank-transfer-dark" bank-transfer dark large
 
           ls -lh screenshots
 

@@ -325,6 +325,10 @@ public struct CreditRoom: Codable, Sendable, Equatable, Hashable {
     /// Optional ISO-8601 timestamp when a manual phone balance override was recorded, so same-day
     /// charges received strictly after the override still draw down live credit room.
     public var asOfTimestamp: String?
+    /// Identity of a phone balance already included in the exported statement cutoff.
+    public var rolledFrom: String?
+    public var rolledTimestamp: String?
+    public var rolledBalance: Int?
 
     public init(
         label: String,

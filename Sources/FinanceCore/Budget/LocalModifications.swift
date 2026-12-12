@@ -212,6 +212,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
     public var deletedCustomReminderIDs: Set<String>
     /// Item or alert keys confirmed in the daily Review inbox.
     public var reviewedItemKeys: Set<String>
+    public var reviewNotes: [String: String] = [:]
     /// Fingerprints (`date|source|amount|foldedMerchant`) of previously-synced local entries deleted on the phone.
     public var deletedEntryFingerprints: Set<String>
     /// Exact deletion counts per fingerprint so deleting one of two identical same-day entries only hides one.
@@ -263,7 +264,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         case balanceChecks, bankMovements
         case version, manualEntries, importedEntries, categoryOverrides, billCheckoffs, dismissedAlertIDs
         case targetOverrides, debtBalanceOverrides, debtBalanceOverrideDates, debtBalanceOverrideTimestamps
-        case customReminders, deletedCustomReminderIDs, reviewedItemKeys
+        case customReminders, deletedCustomReminderIDs, reviewedItemKeys, reviewNotes
         case deletedEntryFingerprints, deletedEntryFingerprintCounts, updatedAt
     }
 
@@ -283,6 +284,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         debtBalanceOverrideTimestamps = try c.decodeIfPresent([String: String].self, forKey: .debtBalanceOverrideTimestamps) ?? [:]
         customReminders = try c.decodeIfPresent([CustomReminder].self, forKey: .customReminders) ?? []
         deletedCustomReminderIDs = try c.decodeIfPresent(Set<String>.self, forKey: .deletedCustomReminderIDs) ?? []
+        reviewNotes = try c.decodeIfPresent([String: String].self, forKey: .reviewNotes) ?? [:]
         reviewedItemKeys = try c.decodeIfPresent(Set<String>.self, forKey: .reviewedItemKeys) ?? []
         deletedEntryFingerprints = try c.decodeIfPresent(Set<String>.self, forKey: .deletedEntryFingerprints) ?? []
         deletedEntryFingerprintCounts = try c.decodeIfPresent([String: Int].self, forKey: .deletedEntryFingerprintCounts) ?? [:]
@@ -306,6 +308,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         try c.encode(debtBalanceOverrideTimestamps, forKey: .debtBalanceOverrideTimestamps)
         try c.encode(customReminders, forKey: .customReminders)
         try c.encode(deletedCustomReminderIDs.sorted(), forKey: .deletedCustomReminderIDs)
+        if !reviewNotes.isEmpty { try c.encode(reviewNotes, forKey: .reviewNotes) }
         try c.encode(reviewedItemKeys.sorted(), forKey: .reviewedItemKeys)
         try c.encode(deletedEntryFingerprints.sorted(), forKey: .deletedEntryFingerprints)
         try c.encode(deletedEntryFingerprintCounts, forKey: .deletedEntryFingerprintCounts)
@@ -337,6 +340,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
             && customReminders.isEmpty
             && deletedCustomReminderIDs.isEmpty
             && reviewedItemKeys.isEmpty
+            && reviewNotes.isEmpty
             && deletedEntryFingerprints.isEmpty
             && deletedEntryFingerprintCounts.isEmpty
     }

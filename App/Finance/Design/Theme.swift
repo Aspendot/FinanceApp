@@ -36,14 +36,14 @@ enum Theme {
     /// Soft recessed interior container matching the warm alabaster / obsidian palette.
     static let well = Color("Track")
 
-    /// Signature Midnight Forest Obsidian palette for hero centerpieces and widgets.
-    static let heroTop = Color(red: 0.055, green: 0.195, blue: 0.149)
-    static let heroMid = Color(red: 0.043, green: 0.130, blue: 0.108)
-    static let heroBottom = Color(red: 0.045, green: 0.082, blue: 0.078)
-    static let heroGlow = Color(red: 0.200, green: 0.780, blue: 0.560)
+    /// Ink background for secondary summaries and the lock screen.
+    static let heroTop = Color(red: 0.14, green: 0.18, blue: 0.38)
+    static let heroMid = Color(red: 0.09, green: 0.12, blue: 0.24)
+    static let heroBottom = Color(red: 0.04, green: 0.06, blue: 0.11)
+    static let heroGlow = Color(red: 0.40, green: 0.48, blue: 0.92)
     static let heroInk = Color(red: 0.976, green: 0.984, blue: 0.980)
     static let heroInkMuted = Color(red: 0.720, green: 0.825, blue: 0.780)
-    static let heroAccent = Color(red: 0.360, green: 0.890, blue: 0.660)
+    static let heroAccent = Color(red: 0.66, green: 0.74, blue: 1.00)
     static let heroCoral = Color(red: 0.970, green: 0.520, blue: 0.470)
 
     static let cardRadius: CGFloat = 20

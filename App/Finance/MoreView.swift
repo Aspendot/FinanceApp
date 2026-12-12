@@ -59,6 +59,16 @@ struct MoreView: View {
     var body: some View {
         NavigationStack(path: $session.morePath) {
             List {
+                Section {
+                    Button { session.activeSheet = .debtPayoff } label: {
+                        moreRow(symbol: "creditcard.fill", tint: Theme.accent, title: "Debt & credit",
+                                subtitle: "Balances, interest and payoff lab")
+                    }
+                    Button { session.activeSheet = .reviewInbox } label: {
+                        moreRow(symbol: "rectangle.stack.fill", tint: Theme.accent, title: "Review",
+                                subtitle: "Sort payments and alerts")
+                    }
+                }.listRowBackground(Theme.surface)
                 ConnectionsSection(footerText: dataSummaryLine)
 
                 Section {

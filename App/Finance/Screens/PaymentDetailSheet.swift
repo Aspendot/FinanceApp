@@ -115,6 +115,10 @@ struct PaymentDetailSheet: View {
 
                 // Core details & notice metadata
                 Section {
+                    if !privacyMasked, !session.isDemo,
+                       let note = model.localModifications.reviewNotes[CategoryOverride.transactionFingerprint(for: item)] {
+                        SettingsValueRow(label: "Review note", value: note)
+                    }
                     SettingsValueRow(label: "Date", value: DayText.long(item.date))
                     if let occurredAt = matchedNotice?.occurredAt, occurredAt.count >= 16 {
                         SettingsValueRow(label: "Time", value: String(occurredAt.dropFirst(11).prefix(5)) + " JST")

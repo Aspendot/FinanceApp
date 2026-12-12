@@ -6,6 +6,7 @@ import SwiftUI
 /// Top-level tabs in the app.
 enum AppTab: String, CaseIterable, Hashable {
     case now
+    case forecast
     case payments
     case months
     case more
@@ -26,6 +27,7 @@ enum MoreDestination: String, Hashable {
 /// Modal sheets launchable from any primary tab, deep links, or demo arguments.
 enum ActiveSheet: Identifiable, Equatable {
     case quickAdd
+    case account(String?)
     case cashEntry(CashEntryMode)
     case scanReceipt
     case ask
@@ -42,6 +44,7 @@ enum ActiveSheet: Identifiable, Equatable {
     var id: String {
         switch self {
         case .cashEntry(let mode): return mode.id
+        case .account(let source): return "account-" + (source ?? "")
         case .quickAdd: return "quickAdd"
         case .scanReceipt: return "scanReceipt"
         case .ask: return "ask"
@@ -220,7 +223,7 @@ final class AppSession: ObservableObject {
         guard url.scheme?.lowercased() == "financeapp" else { return false }
         let host = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
         switch host {
-        case "bank-transfer", "check-balance":
+        case "bank-transfer", "check-balance", "balance-check":
             selectedTab = .now
             activeSheet = .cashEntry(host == "bank-transfer" ? .transfer(nil) : .balance(nil))
             return true
@@ -233,10 +236,10 @@ final class AppSession: ObservableObject {
             activeSheet = .scanReceipt
             return true
         case "runway", "forecast":
-            selectedTab = .now
-            activeSheet = .runway
+            selectedTab = .forecast
+            activeSheet = nil
             return true
-        case "review", "inbox":
+        case "review", "inbox", "triage":
             selectedTab = .now
             activeSheet = .reviewInbox
             return true
@@ -260,7 +263,7 @@ final class AppSession: ObservableObject {
     ) -> (tab: AppTab, destination: MoreDestination?, sheet: ActiveSheet?, periodMode: BudgetPeriodMode) {
         guard let index = arguments.firstIndex(of: "-screen"),
               arguments.indices.contains(index + 1) else {
-            return (.now, nil, nil, .calendarMonth)
+            return (.now, nil, nil, .payCycle)
         }
         switch arguments[index + 1].lowercased() {
         case "now":
@@ -293,6 +296,8 @@ final class AppSession: ObservableObject {
             return (.months, nil, .targets, .calendarMonth)
         case "debt-payoff", "payoff":
             return (.now, nil, .debtPayoff, .calendarMonth)
+        case "account":
+            return (.now, nil, .account(nil), .payCycle)
         case "check-balance":
             return (.now, nil, .cashEntry(.balance(nil)), .calendarMonth)
         case "bank-transfer":
@@ -303,8 +308,8 @@ final class AppSession: ObservableObject {
             return (.now, nil, .scanReceipt, .calendarMonth)
         case "review", "inbox":
             return (.now, nil, .reviewInbox, .calendarMonth)
-        case "runway", "forecast":
-            return (.now, nil, .runway, .calendarMonth)
+        case "runway", "forecast", "what-if":
+            return (.forecast, nil, nil, .payCycle)
         default:
             return (.now, nil, nil, .calendarMonth)
         }

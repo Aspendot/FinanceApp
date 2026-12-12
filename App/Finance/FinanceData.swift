@@ -29,6 +29,7 @@ struct FinanceData: Sendable {
     let payday: PaydayView?
     let paydayBreakdown: PaydayBreakdown?
     let liveCash: LiveCashSummary?
+    let runway: CycleRunway?
     let comingUp: [ComingUpGroup]
     let lastPayday: String?
     let spentSincePayday: Int?
@@ -175,7 +176,19 @@ struct FinanceData: Sendable {
             )
         }
 
-        let resolvedDebts = projection.debts
+        if let cash = projection.cash, let pay = projection.payday {
+            runway = CycleRunway(cash: cash, pay: pay, breakdown: paydayBreakdown, timeline: resolvedTimeline,
+                                 today: today, lastPayday: start)
+        } else { runway = nil }
+        let resolvedDebts = projection.debts.map { debt -> DebtEntry in
+            guard let room = bundle.creditRooms?.first(where: {
+                !$0.label.isEmpty && debt.name.localizedCaseInsensitiveContains($0.label) && $0.limit == debt.limit
+            }), let limit = room.limit, let cash = projection.cash else { return debt }
+            var current = debt
+            let available = cash.creditSources.first { $0.item == room.label }?.amount ?? 0
+            current.balance = max(0, limit - available)
+            return current
+        }
         self.liveCash = projection.cash
         self.pendingSincePayday = start.map { day in
             layered.pendingItems.filter {
@@ -430,7 +443,7 @@ struct FinanceData: Sendable {
             ?? "Est. after bills"
 
         let dayWord = p.daysToPayday == 1 ? "day" : "days"
-        return WidgetSnapshot(
+        var result = WidgetSnapshot(
             title: "Until payday · \(p.daysToPayday) \(dayWord)",
             value: privacyMasked ? "¥•••,•••" : Money.yen(heroLeft),
             detail: liveCash == nil ? detailPrefix + spent : detailPrefix,
@@ -445,6 +458,9 @@ struct FinanceData: Sendable {
             upcomingBills: unpaidBills,
             isPrivacyMasked: privacyMasked
         )
+        result.runway = runway?.points.map(\.baselineBalance)
+        result.mood = runway?.mood
+        return result.protected(masked: privacyMasked)
     }
 
     static func publishWidget(_ snapshot: WidgetSnapshot, force: Bool = false) {
@@ -457,6 +473,7 @@ struct FinanceData: Sendable {
            current.paydayDate == snapshot.paydayDate,
            current.cycleProgress == snapshot.cycleProgress,
            current.billsSum == snapshot.billsSum,
+           current.runway == snapshot.runway, current.mood == snapshot.mood,
            current.leftSum == snapshot.leftSum,
            current.borrowedSum == snapshot.borrowedSum,
            current.upcomingBills == snapshot.upcomingBills,
@@ -474,6 +491,7 @@ struct FinanceData: Sendable {
 
     /// Fallback widget snapshot when no data file has been imported yet.
     static func noticeOnlySnapshot(notices: [Notice], now: Date = Date(), privacyMasked: Bool = SharedStore.privacyMasked) -> WidgetSnapshot {
+        if privacyMasked { return WidgetSnapshot.placeholder.protected(masked: true) }
         let since = JST.timestamp(now.addingTimeInterval(-7 * 86_400))
         let amounts = notices.filter {
             $0.receivedAt >= since && [.purchase, .refund, .settlement, .cancellation].contains($0.kind)
@@ -523,7 +541,7 @@ enum Money {
 
     /// A ledger line: "+¥1,234" or "−¥1,234".
     static func signed(_ value: Int) -> String {
-        (value < 0 ? "−¥" : "+¥") + value.magnitude.formatted()
+        (value < 0 ? "−¥" : value > 0 ? "+¥" : "¥") + value.magnitude.formatted()
     }
 }
 

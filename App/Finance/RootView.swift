@@ -182,6 +182,8 @@ struct RootView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: ActiveSheet) -> some View {
         switch sheet {
+        case .account(let source):
+            AccountControl(source: source)
         case .cashEntry(let mode):
             CashEntrySheet(mode: mode)
         case .quickAdd:
@@ -239,14 +241,17 @@ struct RootView: View {
 
     private var mainTabs: some View {
         TabView(selection: $session.selectedTab) {
-            Tab("Now", systemImage: "calendar", value: AppTab.now) {
+            Tab("Now", systemImage: "waveform.path.ecg", value: AppTab.now) {
                 NowView()
             }
             Tab("Payments", systemImage: "list.bullet.rectangle", value: AppTab.payments) {
                 PaymentsView()
             }
-            Tab("Months", systemImage: "chart.bar.fill", value: AppTab.months) {
+            Tab("Spending", systemImage: "chart.donut", value: AppTab.months) {
                 MonthsView()
+            }
+            Tab("Forecast", systemImage: "chart.xyaxis.line", value: AppTab.forecast) {
+                CashFlowRunwayView(inTab: true)
             }
             Tab("More", systemImage: "slider.horizontal.3", value: AppTab.more) {
                 MoreView()

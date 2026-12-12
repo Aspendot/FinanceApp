@@ -1,372 +1,231 @@
 import FinanceCore
 import SwiftUI
 
-/// Review pending notices, uncategorized payments and unusual activity.
 struct ReviewInboxSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.privacyMasked) private var privacyMasked
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: AppSession
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var skipped = Set<String>()
+    @State private var previewEdits = LocalModifications()
+    @State private var last: TriageEdit?
+    @State private var followUp: FollowUp?
+    @State private var completed = 0
+    @State private var busy = false
+    @State private var failed = false
+    @State private var showNote = false
+    @State private var note = ""
+    @State private var detail: ReviewQueueItem?
+    @GestureState private var translation: CGFloat = 0
 
-    @State private var saveFailed = false
-    @State private var inspectedEntry: ReviewQueueItem?
-    @State private var demoClearedIDs: Set<String> = []
-
-    private var activeData: FinanceData? {
-        session.resolvedData(from: model)
+    private struct FollowUp {
+        let cards: [ReviewQueueItem]
+        let category: CategoryPair
+        let merchant: String
     }
 
-    private var items: [ReviewQueueItem] {
-        let base = activeData?.reviewQueue ?? []
-        if session.isDemo {
-            return base.filter { !demoClearedIDs.contains($0.id) }
-        }
-        return base
+    private var data: FinanceData? { session.resolvedData(from: model) }
+    private var queue: [ReviewQueueItem] {
+        (data?.reviewQueue ?? []).filter { !skipped.contains($0.id) && !previewEdits.reviewedItemKeys.contains($0.id) }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: Theme.cardSpacing) {
-                    headerCard
-                    if items.isEmpty {
-                        StateCard(
-                            kind: .empty,
-                            title: "All caught up",
-                            message: "No pending notices, uncategorized charges, or anomalies waiting for review."
-                        )
-                    } else {
-                        ForEach(items) { entry in
-                            reviewCard(entry)
-                        }
-                    }
-                }
-                .verticalScrollPage()
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .background(Theme.page)
-            .navigationTitle("Review")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !items.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Clear all") {
-                            markAllReviewed()
-                        }
-                        .font(.subheadline.weight(.medium))
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
-            .alert("Could not save the review", isPresented: $saveFailed) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("Your entries are unchanged. Please try again.")
-            }
-            .sheet(item: $inspectedEntry) { entry in
-                if let data = activeData, let item = entry.item {
-                    PaymentDetailSheet(item: item, data: data) {
-                        markSingleReviewed(entry.id)
-                    }
-                }
-            }
-        }
-    }
-
-    private var headerCard: some View {
-        HeroVaultCard(accentTint: items.isEmpty ? Theme.heroAccent : Theme.heroGlow) {
-            VStack(alignment: .leading, spacing: 8) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("To review", symbol: "tray.full.fill", color: Theme.heroInkMuted)
-                        QuietTag(items.isEmpty ? "Clear" : "\(items.count) left", tone: .hero)
-                    }
-                } else {
-                    HStack {
-                        SectionLabel("To review", symbol: "tray.full.fill", color: Theme.heroInkMuted)
-                        Spacer()
-                        QuietTag(items.isEmpty ? "Clear" : "\(items.count) left", tone: .hero)
-                    }
-                }
-                Text(items.isEmpty ? "Ledger is clean" : "\(items.count) \(items.count == 1 ? "item" : "items") to check")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Theme.heroInk)
-                Text("Check the category or exclude a payment from spending. Your changes sync with the PC.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.heroInkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func reviewCard(_ entry: ReviewQueueItem) -> some View {
-        FinanceCard {
-            if let item = entry.item {
-                itemReviewBody(entry: entry, item: item)
-            } else if let alert = entry.alert {
-                alertReviewBody(entry: entry, alert: alert)
-            }
-        }
-    }
-
-    private func itemReviewBody(entry: ReviewQueueItem, item: BudgetItem) -> some View {
-        let tone: QuietTag.Tone = entry.reason == .uncategorized ? .warn : .accent
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                if !dynamicTypeSize.isAccessibilitySize {
-                    CategoryBadge(category: item.category, size: 36)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(MaskedMoney.redactText(item.merchant, masked: privacyMasked))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(2)
-                        Spacer(minLength: 6)
-                        Text(MaskedMoney.payment(item.amount, masked: privacyMasked))
-                            .font(.subheadline.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(item.amount < 0 ? Theme.good : Theme.ink)
-                    }
-                    HStack(spacing: 6) {
-                        Text("\(DayText.short(item.date)) · \(item.source)")
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                        Spacer(minLength: 4)
-                        QuietTag(entry.reason.rawValue, tone: tone)
-                    }
-                }
-            }
-
-            if !entry.suggestions.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Quick categorize")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.muted)
-                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(entry.suggestions) { suggestion in
-                            let isCurrent = suggestion.category == item.category
-                            Button {
-                                applyCategory(entry: entry, item: item, suggestion: suggestion)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if isCurrent {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption2.weight(.bold))
-                                    }
-                                    Text(suggestion.category)
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .foregroundStyle(isCurrent ? Theme.good : Theme.accent)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
-                                .background(
-                                    (isCurrent ? Theme.goodWash : Theme.accentWash),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        (isCurrent ? Theme.good : Theme.accent).opacity(0.24),
-                                        lineWidth: 0.6
-                                    )
-                                )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if !session.privacyMasked {
+                        if let card = queue.first {
+                            progress
+                            stack(card)
+                            controls(card)
+                        } else {
+                            ContentUnavailableView {
+                                Label(skipped.isEmpty ? "All clear" : "Saved for later", systemImage: "checkmark.circle")
+                            } description: {
+                                Text(skipped.isEmpty ? "No payments waiting for review." : "Skipped payments stay in your inbox.")
+                            } actions: {
+                                if !skipped.isEmpty { Button("Review skipped") { skipped.removeAll() } }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                }
+                }.verticalScrollPage().disabled(busy)
             }
-
-            HairlineDivider()
-
-            FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                Button {
-                    markSingleReviewed(entry.id)
-                } label: {
-                    Label("Looks right", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.good)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(Theme.goodWash, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    excludeItem(entry: entry, item: item, label: "Excluded")
-                } label: {
-                    Label("Exclude", systemImage: "eye.slash")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.ink2)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(Theme.well, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    tagWorkItem(entry: entry, item: item)
-                } label: {
-                    Label("Work", systemImage: "briefcase")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.ink2)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(Theme.well, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    inspectedEntry = entry
-                } label: {
-                    Text("Edit…")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.plain)
+            .safeAreaInset(edge: .bottom) {
+                if !session.privacyMasked && last != nil { undoBar }
+            }
+            .background(Theme.page)
+            .navigationTitle("Review").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sensoryFeedback(.selection, trigger: queue.first?.id)
+            .alert("Could not save the review", isPresented: $failed) { Button("OK") {} }
+            .alert("Add a note", isPresented: $showNote) {
+                TextField("Note", text: $note)
+                Button("Save and review") { if let first = queue.first { commit([first], note: note) } }
+                    .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            }
+            .sheet(item: $detail) { card in
+                if let item = card.item, let data, !session.privacyMasked { PaymentDetailSheet(item: item, data: data) }
             }
         }
     }
 
-    private func alertReviewBody(entry: ReviewQueueItem, alert: FinanceAlert) -> some View {
-        let tone: QuietTag.Tone = alert.severity == .urgent ? .bad : .warn
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                QuietTag(entry.reason.rawValue, tone: tone)
-                Text(MaskedMoney.redactText(alert.title, masked: privacyMasked))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var progress: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(queue.count) left").font(.title.bold()).monospacedDigit().contentTransition(.numericText())
+            ProgressView(value: Double(completed), total: Double(max(1, queue.count + completed)))
+                .accessibilityLabel("Review progress")
+        }
+    }
+
+    private func stack(_ card: ReviewQueueItem) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Kicker(card.reason.rawValue, color: card.alert == nil ? Theme.accent : Theme.warnText)
+            if let item = card.item {
+                Button { detail = card } label: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(item.merchant).font(.title.weight(.semibold)).multilineTextAlignment(.leading)
+                        Figure(amount: item.amount, size: 46, tint: item.amount < 0 ? Theme.good : Theme.ink, payment: true)
+                        Text(DayText.short(item.date) + " · " + item.source).font(.subheadline).foregroundStyle(Theme.ink2)
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("Show payment details")
+                Divider()
+                Text(item.category).font(.headline).foregroundStyle(Theme.ink2)
+            } else if let alert = card.alert {
+                Text(alert.title).font(.title2.bold())
+                Text(alert.detail).foregroundStyle(Theme.ink2)
             }
-            Text(MaskedMoney.redactText(alert.detail, masked: privacyMasked))
-                .font(.caption)
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            Text("Swipe left to skip or right to clear").font(.caption).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(22)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28).stroke(Theme.line, lineWidth: 1))
+        .offset(x: reduceMotion ? 0 : translation * 0.7)
+        .rotationEffect(.degrees(reduceMotion ? 0 : Double(translation / 25)))
+        .background {
+            if queue.count > 1 {
+                RoundedRectangle(cornerRadius: 24).fill(Theme.accentWash).padding(.horizontal, 13).offset(y: 10)
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 25)
+            .updating($translation) { value, state, _ in
+                if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+            }
+            .onEnded { value in
+                guard abs(value.translation.width) > max(85, abs(value.translation.height)) else { return }
+                if value.translation.width > 0 { commit([card]) } else { skip(card) }
+            })
+        .id(card.id).transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+    }
 
-            HairlineDivider()
-
-            HStack(spacing: 10) {
-                Button {
-                    if case .openPayments(let month, let category, let query, let onlyUncat) = alert.action {
-                        dismiss()
-                        session.openPayments(
-                            month: month,
-                            category: category,
-                            query: query,
-                            onlyUncategorized: onlyUncat
-                        )
+    @ViewBuilder private func controls(_ card: ReviewQueueItem) -> some View {
+        if card.item != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                Kicker("Assign a category")
+                let columns = [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 260 : 132), spacing: 10)]
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(card.suggestions.prefix(5)) { suggestion in
+                        Button {
+                            assign(card, suggestion.group, suggestion.category)
+                        } label: {
+                            Text(suggestion.category).frame(maxWidth: .infinity, minHeight: 32)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.buttonStyle(.glass)
                     }
-                } label: {
-                    Text("Inspect in Payments")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Theme.accentWash, in: Capsule())
+                    Menu {
+                        ForEach(data?.availableCategories ?? [], id: \.category) { pair in
+                            Button(pair.category) { assign(card, pair.group, pair.category) }
+                        }
+                    } label: { Label("More", systemImage: "ellipsis").frame(maxWidth: .infinity, minHeight: 32) }
+                        .buttonStyle(.glass)
+                }.font(.subheadline.weight(.medium))
+                actionRow {
+                    Button("Transfer", systemImage: "arrow.left.arrow.right") {
+                        assign(card, data?.bundle.layerConfig.resolvedExcludedGroup ?? "Excluded", "Internal transfer")
+                    }
+                    Button("Note", systemImage: "square.and.pencil") { note = ""; showNote = true }
                 }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button {
-                    dismissAlertEntry(entry: entry, alert: alert)
-                } label: {
-                    Text("Dismiss")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Theme.well, in: Capsule())
-                }
-                .buttonStyle(.plain)
             }
         }
+        actionRow {
+            Button("Skip") { skip(card) }.buttonStyle(.glass)
+            Button("Reviewed", systemImage: "checkmark") { commit([card]) }.buttonStyle(.glassProminent)
+        }
     }
 
-    private func saveReview(_ operation: @MainActor @escaping () async throws -> Void) {
+    private func actionRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 20))
+        return layout { content() }.frame(maxWidth: .infinity).font(.headline)
+    }
+
+    private var undoBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let followUp {
+                Button {
+                    commit(followUp.cards, category: followUp.category, remember: true)
+                } label: {
+                    Text("Apply to \(followUp.cards.count) more and remember \(followUp.merchant)")
+                        .font(.subheadline.bold()).multilineTextAlignment(.leading)
+                }
+                Text("The merchant rule also applies to past payments without individual edits.")
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+            HStack {
+                Text("Saved").font(.subheadline).foregroundStyle(Theme.ink2)
+                Spacer()
+                Button("Undo", systemImage: "arrow.uturn.backward") { undo() }.font(.headline)
+            }
+        }.padding(16).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+            .padding(.horizontal).disabled(busy)
+    }
+
+    private func skip(_ card: ReviewQueueItem) {
+        withAnimation(.snappy) { _ = skipped.insert(card.id) }
+    }
+
+    private func assign(_ card: ReviewQueueItem, _ group: String, _ category: String) {
+        let batch = TriageEdit.matches(for: card, in: queue).filter { $0.id != card.id }
+        let choice = CategoryPair(group: group, category: category)
+        let next = batch.isEmpty ? nil : FollowUp(cards: batch, category: choice, merchant: card.item?.merchant ?? "")
+        commit([card], category: choice, next: next)
+    }
+
+    private func commit(_ cards: [ReviewQueueItem], category: CategoryPair? = nil,
+                        remember: Bool = false, note: String? = nil, next: FollowUp? = nil) {
+        guard !busy, !session.privacyMasked else { return }
+        busy = true
         Task {
-            do { try await operation() }
-            catch { saveFailed = true }
+            defer { busy = false }
+            do {
+                let action: TriageEdit
+                if session.isDemo {
+                    action = TriageEdit.apply(cards, category: category, remember: remember, note: note, to: &previewEdits)
+                } else {
+                    action = try await model.review(cards, category: category, remember: remember, note: note)
+                }
+                withAnimation(.spring(duration: 0.32, bounce: 0.15)) {
+                    last = action
+                    followUp = next
+                    completed += cards.count
+                }
+            } catch { failed = true }
         }
     }
 
-    private func applyCategory(entry: ReviewQueueItem, item: BudgetItem, suggestion: CategorySuggestion) {
-        if session.isDemo {
-            withAnimation { _ = demoClearedIDs.insert(entry.id) }
-            return
+    private func undo() {
+        guard let last, !busy else { return }
+        busy = true
+        let oldCount = queue.count
+        Task {
+            defer { busy = false }
+            do {
+                if session.isDemo { last.undo(in: &previewEdits) } else { try await model.undoReview(last) }
+                self.last = nil
+                followUp = nil
+                completed = max(0, completed - max(1, queue.count - oldCount))
+            } catch { failed = true }
         }
-        saveReview {
-            try await model.applyCategoryAndMarkReviewed(
-                for: item,
-                group: suggestion.group,
-                category: suggestion.category,
-                reviewKey: entry.id
-            )
-        }
-    }
-
-    private func excludeItem(entry: ReviewQueueItem, item: BudgetItem, label: String) {
-        if session.isDemo {
-            withAnimation { _ = demoClearedIDs.insert(entry.id) }
-            return
-        }
-        saveReview {
-            let excludedGroup = activeData?.bundle.layerConfig.resolvedExcludedGroup ?? "Excluded"
-            try await model.applyCategoryAndMarkReviewed(
-                for: item,
-                group: excludedGroup,
-                category: label,
-                reviewKey: entry.id
-            )
-        }
-    }
-
-    private func tagWorkItem(entry: ReviewQueueItem, item: BudgetItem) {
-        if session.isDemo {
-            withAnimation { _ = demoClearedIDs.insert(entry.id) }
-            return
-        }
-        saveReview {
-            let workGroup = activeData?.bundle.layerConfig.resolvedWorkGroup ?? "Work"
-            try await model.applyCategoryAndMarkReviewed(
-                for: item,
-                group: workGroup,
-                category: "Work expense",
-                reviewKey: entry.id
-            )
-        }
-    }
-
-    private func markSingleReviewed(_ id: String) {
-        if session.isDemo {
-            withAnimation { _ = demoClearedIDs.insert(id) }
-            return
-        }
-        saveReview { try await model.markReviewed(keys: [id]) }
-    }
-
-    private func dismissAlertEntry(entry: ReviewQueueItem, alert: FinanceAlert) {
-        if session.isDemo {
-            withAnimation { _ = demoClearedIDs.insert(entry.id) }
-            return
-        }
-        saveReview {
-            try await model.markReviewed(keys: [entry.id], dismissing: alert.id)
-        }
-    }
-
-    private func markAllReviewed() {
-        let keys = items.map(\.id)
-        if session.isDemo {
-            withAnimation { demoClearedIDs.formUnion(keys) }
-            return
-        }
-        saveReview { try await model.markReviewed(keys: keys) }
     }
 }

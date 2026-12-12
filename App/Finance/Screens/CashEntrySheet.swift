@@ -48,6 +48,7 @@ struct CashEntrySheet: View {
     @State private var input = ""
     @State private var note = ""
     @State private var incoming = false
+    @State private var other = ""
     @State private var negative = false
     @State private var saving = false
     @State private var failed = false
@@ -121,6 +122,7 @@ struct CashEntrySheet: View {
             .interactiveDismissDisabled(saving)
             .onAppear { prepare() }
             .onChange(of: source) { _, value in
+                if value == other { other = "" }
                 if !value.isEmpty && !masked && !session.isDemo { editingAmount = true }
             }
             .onChange(of: accounts.map(\.source)) { _, _ in
@@ -176,11 +178,18 @@ struct CashEntrySheet: View {
     private var amountSection: some View {
         Section {
             if case .transfer = mode {
+                if accounts.count > 1 {
+                    Picker(incoming ? "From" : "To", selection: $other) {
+                        Text("Outside this wallet").tag("")
+                        ForEach(accounts.filter { $0.source != source }) { acc in Text(acc.label).tag(acc.source) }
+                    }
+                }
                 Picker("Direction", selection: $incoming) {
                     Text("Sent").tag(false)
                     Text("Received").tag(true)
                 }.pickerStyle(.segmented)
             }
+            if case .balance = mode { BalanceScanner(input: $input, negative: $negative) }
             HStack {
                 Text("¥").foregroundStyle(.secondary)
                 TextField("Amount in yen", text: $input)
@@ -206,7 +215,7 @@ struct CashEntrySheet: View {
             case .balance:
                 Text("Includes activity already in your bank balance. Later notices and phone payments still count. A closing statement replaces this reading.")
             case .transfer:
-                Text("Record one side of a transfer made today. Use Mark paid for a bill. A matching bank description can clear the estimate sooner.")
+                Text("Transfers between two wallet accounts update both estimates. Use Mark paid for a bill.")
             case .payment:
                 if !canRecordWithoutAccount {
                     Text("Cash changes now. This bill comes out of the unpaid total and stays marked on your phone until a matching payment arrives.")
@@ -249,7 +258,7 @@ struct CashEntrySheet: View {
                     try await model.checkBalance(source: selected, amount: amount)
                 case .transfer:
                     guard let selected else { return }
-                    try await model.recordTransfer(source: selected, amount: amount,
+                    try await model.recordTransfer(source: selected, amount: amount, other: other,
                                                    note: note.trimmingCharacters(in: .whitespacesAndNewlines))
                 case .payment(let bill):
                     try await model.recordPayment(bill, source: selected, amount: amount)

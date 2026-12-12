@@ -279,6 +279,8 @@ public struct LiveCashSummary: Sendable, Equatable {
     public static func compute(
         accountBalances: [AccountBalance],
         creditRooms: [CreditRoom] = [],
+        confirmedItems: [BudgetItem] = [],
+        coverage: [String: CoverageRange] = [:],
         sourceLabels: [String: String],
         bankRows: [TimelineReconciler.BankRow],
         pendingItems: [BudgetItem],
@@ -600,6 +602,7 @@ public struct LiveCashSummary: Sendable, Equatable {
                     receivedSeconds: sec
                 ))
             }
+            guard [.purchase, .settlement].contains(notice.kind) else { continue }
             if let parts = notice.parts, !parts.isEmpty {
                 let hasExplicitCredit = creditKeys.contains { parts[$0] != nil }
                 let hasNonCredit = parts.keys.contains { !creditKeys.contains($0) }
@@ -744,7 +747,11 @@ public struct LiveCashSummary: Sendable, Equatable {
                     return counts
                 }
 
-                var postBankRows = bankRows.filter { $0.date > asOf && names.contains($0.source) }
+                let creditRows = CreditLedger.rows(
+                    for: room, names: names, asOf: asOf, today: today, coverage: coverage,
+                    confirmed: confirmedItems, bankRows: bankRows, labels: sourceLabels
+                )
+                var postBankRows = creditRows.filter { $0.date > asOf }
                 var postPendingItems = pendingItems.filter { item in
                     guard item.isPending && item.date > asOf else { return false }
                     if names.contains(item.source) { return true }
@@ -752,7 +759,7 @@ public struct LiveCashSummary: Sendable, Equatable {
                     return false
                 }
                 if var pool = snapshotPool {
-                    let sameDayBank = bankRows.filter { $0.date == asOf && names.contains($0.source) }
+                    let sameDayBank = creditRows.filter { $0.date == asOf }
                     for row in sameDayBank {
                         if let rem = pool[row.amount], rem > 0 {
                             pool[row.amount] = rem - 1
@@ -818,7 +825,7 @@ public struct LiveCashSummary: Sendable, Equatable {
                         }
                         return false
                     }
-                    for row in bankRows where row.date == asOf && names.contains(row.source) {
+                    for row in creditRows where row.date == asOf {
                         if consumePostOverride(amount: row.amount, merchant: row.resolvedMerchant ?? row.description) {
                             postBankRows.append(row)
                         }

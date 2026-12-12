@@ -61,13 +61,16 @@ struct ReviewAndPrivacyTests {
     @Test("Widget masking removes names, notes, dates, amounts and IDs from the serialized payload")
     func maskedWidget() throws {
         let bill = WidgetBill(title: "Sample Studio", date: "2040-04-10", dateLabel: "April", amount: 2_000, isEstimate: false)
-        let raw = WidgetSnapshot(title: "Sample Studio", value: "¥2,000", detail: "A private note",
+        var raw = WidgetSnapshot(title: "Sample Studio", value: "¥2,000", detail: "A private note",
                                  updatedAt: Date(timeIntervalSinceReferenceDate: 0), compactValue: "2K",
                                  daysToPayday: 10, paydayDate: "2040-04-15", cycleProgress: 0.5,
                                  billsSum: 2_000, leftSum: 3_000, borrowedSum: 5_000, upcomingBills: [bill])
+        raw.runway = [4000, 3000, 7000]
+        raw.mood = .tight
         let masked = raw.protected(masked: true)
+        #expect(masked.runway == nil && masked.mood == nil)
         let serialized = String(decoding: try JSONEncoder().encode(masked), as: UTF8.self)
-        for secret in ["Sample", "2040", "private", "2000", "3,000", "5000", "2K"] {
+        for secret in ["Sample", "2040", "private", "2000", "3,000", "5000", "2K", "runway", "mood", "7000"] {
             #expect(!serialized.contains(secret))
         }
         #expect(masked.protected(masked: false) == masked)

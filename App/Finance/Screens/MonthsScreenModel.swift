@@ -44,6 +44,7 @@ struct MonthsScreenModel: Sendable {
     let periodIDs: [String]
     let periodByID: [String: BudgetPeriod]
     let selectedPeriod: BudgetPeriod?
+    let curve: SpendCurve?
     let selectedPeriodID: String
     let inProgressPeriodID: String?
     let activePeriodPace: Double?
@@ -77,6 +78,10 @@ struct MonthsScreenModel: Sendable {
         let resolvedPeriod = selectedPeriodID.flatMap { id in periodsList.first(where: { $0.id == id }) }
             ?? periodsList.last
         self.selectedPeriod = resolvedPeriod
+        self.curve = resolvedPeriod.map { selected in
+            SpendCurve(selected: selected, periods: periodsList,
+                       spending: allItems.filter { data.layer(of: $0) != nil }, today: today)
+        }
         let resolvedID = resolvedPeriod?.id ?? ""
         self.selectedPeriodID = resolvedID
 
@@ -209,7 +214,7 @@ struct MonthsScreenModel: Sendable {
             config: data.bundle.layerConfig,
             layers: bundleLayers,
             month: nil,
-            limit: 20
+            limit: max(1, periodItems.count)
         )
 
         self.sourceSummaries = SpendingInsights.spendingBySource(

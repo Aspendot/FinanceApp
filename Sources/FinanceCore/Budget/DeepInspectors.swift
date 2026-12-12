@@ -675,7 +675,7 @@ public enum ReviewInboxBuilder {
             ))
         }
 
-        return Array(queue.prefix(30))
+        return queue
     }
 
     private static func smartSuggestions(

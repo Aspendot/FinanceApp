@@ -73,7 +73,9 @@ struct SnapshotProvider: TimelineProvider {
             copy.compactValue = "–"
             copy.detail = "Open Finance to refresh"
             copy.daysToPayday = nil
-            copy.cycleProgress = 1.0
+            copy.cycleProgress = nil
+            copy.runway = nil
+            copy.mood = nil
             copy.billsSum = nil
             copy.leftSum = nil
             copy.borrowedSum = nil
@@ -91,357 +93,132 @@ struct SnapshotProvider: TimelineProvider {
 
 }
 
-private enum WidgetPalette {
-    static let bgTop = Color(red: 0.055, green: 0.205, blue: 0.155)
-    static let bgMid = Color(red: 0.043, green: 0.130, blue: 0.108)
-    static let bgBottom = Color(red: 0.043, green: 0.078, blue: 0.074)
-    static let glow = Color(red: 0.200, green: 0.780, blue: 0.560)
-    static let ink = Color(red: 0.976, green: 0.984, blue: 0.980)
-    static let ink2 = Color(red: 0.800, green: 0.875, blue: 0.840)
-    static let muted = Color(red: 0.650, green: 0.755, blue: 0.710)
-    static let line = Color.white.opacity(0.12)
-    static let good = Color(red: 0.360, green: 0.890, blue: 0.660)
-    static let bad = Color(red: 0.970, green: 0.520, blue: 0.470)
-}
-
 struct FinanceWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: SnapshotEntry
-    private let snapshot: WidgetSnapshot
-
-    init(entry: SnapshotEntry) {
-        self.entry = entry
-        snapshot = entry.snapshot.protected(masked: SharedStore.privacyMasked)
+    private var snapshot: WidgetSnapshot { entry.snapshot.protected(masked: SharedStore.privacyMasked) }
+    private var hidden: Bool { snapshot.isPrivacyMasked == true }
+    private var tint: Color {
+        switch snapshot.mood {
+        case .healthy: return .mint
+        case .tight: return .orange
+        case .shortfall: return Color(red: 1, green: 0.47, blue: 0.54)
+        case nil: return .white
+        }
+    }
+    private var countdown: String {
+        guard let bill = snapshot.upcomingBills?.first, let day = JST.dayNumber(bill.date),
+              let today = JST.dayNumber(JST.day(entry.date)) else { return "No bills scheduled" }
+        let n = day - today
+        if n < 0 { return "Bill overdue" }
+        if n == 0 { return "Bill due today" }
+        return n == 1 ? "Bill tomorrow" : "Bill in \(n) days"
+    }
+    private var title: String {
+        guard let days = snapshot.daysToPayday else { return snapshot.title }
+        return days == 0 ? "Payday today" : "Payday in \(days)d"
     }
 
     var body: some View {
-        switch family {
-        case .systemMedium:
-            systemMediumBody
-                .containerBackground(for: .widget) { heroWidgetBackground }
-        case .accessoryRectangular:
-            accessoryRectangularBody
-                .containerBackground(Color.clear, for: .widget)
-        case .accessoryCircular:
-            accessoryCircularBody
-                .containerBackground(Color.clear, for: .widget)
-        case .accessoryInline:
-            accessoryInlineBody
-                .containerBackground(Color.clear, for: .widget)
-        default:
-            systemSmallBody
-                .containerBackground(for: .widget) { heroWidgetBackground }
-        }
-    }
-
-    private var heroWidgetBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [WidgetPalette.bgTop, WidgetPalette.bgMid, WidgetPalette.bgBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            RadialGradient(
-                colors: [(isNegative ? WidgetPalette.bad : WidgetPalette.glow).opacity(0.24), Color.clear],
-                center: .topTrailing,
-                startRadius: 4,
-                endRadius: 180
-            )
-        }
-    }
-
-    private var isNegative: Bool {
-        snapshot.value.hasPrefix("−") || snapshot.value.hasPrefix("-")
-    }
-
-    // MARK: - Small Home Screen
-
-    private var systemSmallBody: some View {
-        let detailText = entry.hasGroup ? snapshot.detail : "No shared data (App Group missing)"
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text(snapshot.title.uppercased())
-                    .font(.system(size: 10.5, weight: .semibold, design: .default))
-                    .tracking(0.6)
-                    .foregroundStyle(WidgetPalette.muted)
-                    .lineLimit(1)
-                    .privacySensitive()
-                Spacer(minLength: 2)
-                if let days = snapshot.daysToPayday {
-                    Text("\(days)d")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetPalette.good)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(WidgetPalette.good.opacity(0.18), in: Capsule())
-                }
-            }
-
-            Text(snapshot.value)
-                .font(.system(size: 27, weight: .bold, design: .rounded))
-                .tracking(-0.6)
-                .monospacedDigit()
-                .foregroundStyle(isNegative ? WidgetPalette.bad : WidgetPalette.ink)
-                .minimumScaleFactor(0.55)
-                .lineLimit(1)
-                .privacySensitive()
-                .accessibilityLabel(Self.yenSpeech(snapshot.value))
-
-            if let bills = snapshot.billsSum, let left = snapshot.leftSum, bills + abs(left) > 0 {
-                miniSplitBar(bills: bills, left: left)
-            }
-
-            Text(detailText)
-                .font(.caption)
-                .foregroundStyle(WidgetPalette.ink2)
-                .lineLimit(2)
-                .privacySensitive()
-
-            Spacer(minLength: 4)
-
-            if entry.hasGroup, let updated = Self.updatedLabel(snapshot.updatedAt) {
-                Rectangle()
-                    .fill(WidgetPalette.line)
-                    .frame(height: 0.5)
-                Text(updated)
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(WidgetPalette.muted)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    // MARK: - Medium Home Screen (Payday + Next Bills)
-
-    private var systemMediumBody: some View {
-        let bills = snapshot.upcomingBills ?? []
-        return HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text(snapshot.title.uppercased())
-                        .font(.system(size: 10.5, weight: .semibold, design: .default))
-                        .tracking(0.5)
-                        .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(1)
-                        .privacySensitive()
-                    Spacer(minLength: 2)
-                    if let days = snapshot.daysToPayday {
-                        Text("\(days)d")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetPalette.good)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(WidgetPalette.good.opacity(0.18), in: Capsule())
+        Group {
+            switch family {
+            case .accessoryInline:
+                Text(hidden ? "Finance · Private" : "Est. \(snapshot.value) · \(countdown)")
+            case .accessoryCircular:
+                VStack(spacing: 1) {
+                    Image(systemName: hidden ? "eye.slash" : "waveform.path.ecg")
+                    if !hidden {
+                        Text(snapshot.compactValue ?? snapshot.value).font(.caption.bold()).minimumScaleFactor(0.5).lineLimit(1)
+                        Text("Est.").font(.caption2)
                     }
                 }
-
-                Text(snapshot.value)
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
-                    .tracking(-0.6)
-                    .monospacedDigit()
-                    .foregroundStyle(isNegative ? WidgetPalette.bad : WidgetPalette.ink)
-                    .minimumScaleFactor(0.55)
-                    .lineLimit(1)
-                    .privacySensitive()
-                    .accessibilityLabel(Self.yenSpeech(snapshot.value))
-
-                if let bSum = snapshot.billsSum, let lSum = snapshot.leftSum, bSum + abs(lSum) > 0 {
-                    miniSplitBar(bills: bSum, left: lSum)
+            case .accessoryRectangular:
+                if hidden { Label("Privacy Mode", systemImage: "eye.slash") }
+                else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Available · Est.").font(.caption2)
+                        Text(snapshot.value).font(.headline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                        Text(countdown).font(.caption2)
+                    }
                 }
-
-                Text(entry.hasGroup ? snapshot.detail : "App Group missing")
-                    .font(.caption)
-                    .foregroundStyle(WidgetPalette.ink2)
-                    .lineLimit(2)
-                    .privacySensitive()
-
-                Spacer(minLength: 2)
-
-                if entry.hasGroup, let updated = Self.updatedLabel(snapshot.updatedAt) {
-                    Text(updated)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            Rectangle()
-                .fill(WidgetPalette.line)
-                .frame(width: 0.75)
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("NEXT BILLS")
-                    .font(.system(size: 10.5, weight: .semibold, design: .default))
-                    .tracking(0.5)
-                    .foregroundStyle(WidgetPalette.muted)
-                    .lineLimit(1)
-
-                if bills.isEmpty {
-                    Text(snapshot.isPrivacyMasked == true ? "Privacy Mode" : "No open bills before payday.")
-                        .font(.caption)
-                        .foregroundStyle(WidgetPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+            default:
+                if hidden {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Image(systemName: "eye.slash").font(.title2)
+                        Text("Privacy Mode").font(.headline)
+                    }.foregroundStyle(.white)
+                } else if !entry.hasGroup || snapshot.leftSum == nil {
+                    VStack(alignment: .leading) {
+                        Text("Finance").font(.headline)
+                        Text(entry.hasGroup ? snapshot.detail : "Open Finance to connect").font(.caption)
+                    }.foregroundStyle(.white)
                 } else {
-                    ForEach(bills.prefix(3)) { bill in
-                        let masked = snapshot.isPrivacyMasked == true
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(bill.title)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(WidgetPalette.ink)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.85)
-                                Spacer(minLength: 4)
-                                Text(masked ? "¥•••,•••" : "¥" + bill.amount.formatted())
-                                    .font(.caption.weight(.bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(WidgetPalette.ink)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            Text(bill.isEstimate ? "\(bill.dateLabel) · est." : bill.dateLabel)
-                                .font(.caption2)
-                                .foregroundStyle(WidgetPalette.muted)
-                                .lineLimit(1)
+                    HStack(spacing: 16) {
+                        cash
+                        if family == .systemMedium { actions }
+                    }.foregroundStyle(.white)
+                }
+            }
+        }
+        .widgetURL(URL(string: "financeapp://forecast"))
+        .containerBackground(for: .widget) {
+            if family == .systemSmall || family == .systemMedium {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.14, blue: 0.26), Color(red: 0.04, green: 0.05, blue: 0.09)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else { Color.clear }
+        }
+    }
+
+    private var cash: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("AVAILABLE · EST.").font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(.white.opacity(0.75))
+            Text(snapshot.value).font(.system(size: 30, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.44).monospacedDigit()
+            if let samples = snapshot.runway, samples.count > 1 {
+                Canvas { context, size in
+                    let low = samples.min() ?? 0
+                    let span = Double(max(1, (samples.max() ?? 0) - low))
+                    var path = Path()
+                    for (i, value) in samples.enumerated() {
+                        let x = CGFloat(i) * size.width / CGFloat(samples.count - 1)
+                        let y = size.height * (1 - CGFloat(Double(value - low) / span))
+                        if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                        else {
+                            path.addLine(to: CGPoint(x: x, y: path.currentPoint?.y ?? y))
+                            path.addLine(to: CGPoint(x: x, y: y))
                         }
-                        .privacySensitive()
                     }
-                    Spacer(minLength: 0)
-                }
+                    context.stroke(path, with: .color(tint), style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
+                }.frame(minHeight: 12, maxHeight: 35).padding(.vertical, 3).accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
+            Text(title).font(.caption.weight(.semibold))
+            if family == .systemSmall { Text(countdown).font(.caption2).foregroundStyle(.white.opacity(0.8)) }
+        }.frame(maxWidth: .infinity, alignment: .leading).lineLimit(1).minimumScaleFactor(0.7)
     }
 
-    // MARK: - Lock Screen Accessories
-
-    private var accessoryRectangularBody: some View {
-        let updated = entry.hasGroup ? Self.updatedLabel(snapshot.updatedAt) : nil
-        let nextBill = snapshot.upcomingBills?.first
-        let masked = snapshot.isPrivacyMasked == true
-        let footer: String
-        if let nextBill, entry.hasGroup {
-            let billAmt = masked ? "¥•••,•••" : "¥\(nextBill.amount.formatted())"
-            footer = "Next: \(nextBill.title) \(billAmt)"
-        } else {
-            footer = updated ?? (entry.hasGroup ? snapshot.detail : "App Group missing")
-        }
-
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(snapshot.title.uppercased())
-                .font(.system(size: 10, weight: .semibold, design: .default))
-                .tracking(0.5)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .privacySensitive()
-
-            Text(snapshot.value)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .tracking(-0.4)
-                .monospacedDigit()
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-                .privacySensitive()
-                .accessibilityLabel(Self.yenSpeech(snapshot.value))
-
-            Text(footer)
-                .font(.caption2)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .privacySensitive()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var accessoryCircularBody: some View {
-        let progress = min(1.0, max(0.0, snapshot.cycleProgress ?? 0))
-        let daysText = snapshot.daysToPayday.map { "\($0)d" } ?? "–"
-        let valueText = snapshot.compactValue ?? snapshot.value
-
-        return Gauge(value: progress) {
-            Text("Payday")
-        } currentValueLabel: {
-            VStack(spacing: 0) {
-                Text(daysText)
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                Text(valueText)
-                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                    .privacySensitive()
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(countdown).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.8))
+            if let bill = snapshot.upcomingBills?.first {
+                Text(bill.title).font(.subheadline.bold()).lineLimit(1)
+                Text((bill.isEstimate ? "Est. " : "") + "¥" + bill.amount.formatted())
+                    .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
             }
-        }
-        .gaugeStyle(.accessoryCircularCapacity)
-    }
-
-    private var accessoryInlineBody: some View {
-        let compact = snapshot.compactValue ?? snapshot.value
-        let text = snapshot.daysToPayday.map { "\(compact) left · \($0)d" } ?? "\(compact) · Finance"
-        return Text(text)
-            .privacySensitive()
-    }
-
-    // MARK: - Helpers
-
-    private func miniSplitBar(bills: Int, left: Int) -> some View {
-        let b = max(0, bills)
-        let l = abs(left)
-        let total = max(1, b + l)
-        return GeometryReader { geo in
-            let w = geo.size.width
-            HStack(spacing: 2.5) {
-                if b > 0 {
-                    Capsule()
-                        .fill(Color.white.opacity(0.40))
-                        .frame(width: max(5, (w - 2.5) * CGFloat(b) / CGFloat(total)))
-                }
-                if l > 0 {
-                    Capsule()
-                        .fill(left < 0 ? WidgetPalette.bad : WidgetPalette.good)
-                        .frame(width: max(5, (w - 2.5) * CGFloat(l) / CGFloat(total)))
-                }
+            HStack {
+                link("quick-add", "plus", "Quick add")
+                link("review", "rectangle.stack.fill", "Review")
+                link("check-balance", "building.columns", "Check balance")
             }
-        }
-        .frame(height: 6)
-        .accessibilityHidden(true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private static func updatedLabel(_ date: Date) -> String? {
-        guard date != .distantPast else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "MMM d, HH:mm"
-        return "Calculated " + formatter.string(from: date)
-    }
-
-    private static func yenSpeech(_ value: String) -> String {
-        if value.contains("•") {
-            return "Hidden amount"
+    @ViewBuilder private func link(_ route: String, _ symbol: String, _ label: String) -> some View {
+        if let url = URL(string: "financeapp://" + route) {
+            Link(destination: url) {
+                Image(systemName: symbol).font(.subheadline.weight(.semibold))
+                    .frame(width: 32, height: 32).background(Color.white.opacity(0.14), in: Circle())
+            }.accessibilityLabel(label)
         }
-        if value == "–" || value == "-" {
-            return "unavailable"
-        }
-        if value.hasPrefix("−¥") || value.hasPrefix("-¥") {
-            return "minus \(value.dropFirst(2)) yen"
-        }
-        if value.hasPrefix("+¥") {
-            return "plus \(value.dropFirst(2)) yen"
-        }
-        if value.hasPrefix("¥") {
-            return "\(value.dropFirst(1)) yen"
-        }
-        return value
     }
 }
 

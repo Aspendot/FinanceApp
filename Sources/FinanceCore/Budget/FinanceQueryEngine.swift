@@ -814,7 +814,7 @@ public enum FinanceQueryEngine {
     }
 
     private static func signedYen(_ amount: Int) -> String {
-        (amount < 0 ? "−¥" : "+¥") + amount.magnitude.formatted()
+        (amount < 0 ? "−¥" : amount > 0 ? "+¥" : "¥") + amount.magnitude.formatted()
     }
 
     private static func monthShortName(_ ym: String) -> String {

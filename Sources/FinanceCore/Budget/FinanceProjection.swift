@@ -80,6 +80,8 @@ public struct FinanceProjection: Sendable {
         let cash = LiveCashSummary.compute(
             accountBalances: bundle.accountBalances ?? [],
             creditRooms: effectiveCreditRooms,
+            confirmedItems: bundle.items,
+            coverage: bundle.coverage,
             sourceLabels: bundle.sourceLabels,
             bankRows: layered.allBankRows,
             pendingItems: layered.pendingItems,
@@ -197,6 +199,10 @@ public struct FinanceProjection: Sendable {
                           && debt.name.lowercased().contains(roomKey)
                   })
             else { return room }
+            // A synced check already rolled forward by the exporter must retain its newer cutoff.
+            if let origin = room.rolledFrom, origin == localModifications.debtBalanceOverrideDates[matchedDebt.name],
+               room.rolledTimestamp == localModifications.debtBalanceOverrideTimestamps[matchedDebt.name],
+               room.rolledBalance == matchedDebt.balance { return room }
             var copy = room
             if let limit = room.limit ?? matchedDebt.limit {
                 copy.limit = limit

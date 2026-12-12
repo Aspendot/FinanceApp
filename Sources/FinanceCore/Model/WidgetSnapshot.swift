@@ -106,6 +106,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// Target payday date (`"YYYY-MM-DD"`) so the widget advances the countdown automatically at JST midnight.
     public var paydayDate: String? = nil
     public var cycleProgress: Double? = nil
+    public var runway: [Int]? = nil
+    public var mood: RunwayMood? = nil
     public var billsSum: Int? = nil
     public var leftSum: Int? = nil
     public var borrowedSum: Int? = nil
@@ -145,7 +147,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case title, value, detail, updatedAt, compactValue, daysToPayday, paydayDate
-        case cycleProgress, billsSum, leftSum, borrowedSum, upcomingBills, isPrivacyMasked
+        case runway, mood, cycleProgress, billsSum, leftSum, borrowedSum, upcomingBills, isPrivacyMasked
     }
 
     public init(from decoder: Decoder) throws {
@@ -157,6 +159,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         compactValue = try c.decodeIfPresent(String.self, forKey: .compactValue)
         daysToPayday = try c.decodeIfPresent(Int.self, forKey: .daysToPayday)
         paydayDate = try c.decodeIfPresent(String.self, forKey: .paydayDate)
+        runway = try c.decodeIfPresent([Int].self, forKey: .runway)
+        mood = try c.decodeIfPresent(RunwayMood.self, forKey: .mood)
         cycleProgress = try c.decodeIfPresent(Double.self, forKey: .cycleProgress)
         billsSum = try c.decodeIfPresent(Int.self, forKey: .billsSum)
         leftSum = try c.decodeIfPresent(Int.self, forKey: .leftSum)
