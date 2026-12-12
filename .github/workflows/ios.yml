@@ -62,6 +62,14 @@ jobs:
             short=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")
             build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")
             echo "$plist: $short ($build)"
+            # XcodeGen can override project settings with target defaults.
+            python3 - "$plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as source:
+              devices = plistlib.load(source).get("UIDeviceFamily")
+          if devices != [1]:
+              sys.exit(f"Expected iPhone in {sys.argv[1]}, found {devices}")
+          PY
             if [[ "$GITHUB_REF" == refs/tags/ios-v* ]]; then
               test "$short" = "${GITHUB_REF_NAME#ios-v}"
               test "$build" = "$GITHUB_RUN_NUMBER"

@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -quiet -project FinanceiOS.xcodeproj -scheme Finance -configuration Debug \
-            -sdk iphonesimulator -destination "id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/dd-sim" \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_UDID,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/dd-sim" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
           test -d "$RUNNER_TEMP/dd-sim/Build/Products/Debug-iphonesimulator/Finance.app"
 
