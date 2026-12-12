@@ -109,7 +109,11 @@ actor BillReminderSchedulerCoordinator {
         for (idx, entry) in unpaid.enumerated() {
             guard token == generation else { return }
             guard scheduled < BillReminderScheduler.maxScheduledBills else { break }
-            guard let reminderDay = JST.addingDays(-daysBefore, to: entry.date) else { continue }
+            guard let reminder = BillReminder.make(
+                for: entry, now: now, daysBefore: daysBefore, hour: hour,
+                masked: effectiveMasked || SharedStore.privacyMasked
+            ) else { continue }
+            let reminderDay = reminder.fireDay
             let parts = reminderDay.split(separator: "-").compactMap { Int($0) }
             guard parts.count == 3 else { continue }
 
@@ -124,42 +128,13 @@ actor BillReminderSchedulerCoordinator {
             guard let fireDate = calendar.date(from: comps), fireDate > now else { continue }
 
             let content = UNMutableNotificationContent()
-            let est = entry.estimate == true ? " (estimate)" : ""
-            let timingLabel: String
-            switch daysBefore {
-            case 0: timingLabel = "Today"
-            case 1: timingLabel = "Tomorrow"
-            default: timingLabel = "In \(daysBefore) days"
-            }
-            let safeItem = MaskedMoney.redactText(entry.item, masked: effectiveMasked)
-            content.title = "\(timingLabel): \(safeItem)"
-            if entry.event == true && entry.amount == 0 {
-                if let note = entry.note, !note.isEmpty {
-                    content.body = MaskedMoney.redactText(note, masked: effectiveMasked)
-                } else {
-                    content.body = "Reminder for \(DayText.short(entry.date))"
-                }
-            } else if effectiveMasked {
-                content.body = "Scheduled bill · \(DayText.short(entry.date))"
-            } else {
-                let amountText = Money.yen(entry.amount) + est
-                if let note = entry.note, !note.isEmpty {
-                    content.body = "\(amountText) · \(note)"
-                } else {
-                    content.body = "\(amountText) · scheduled for \(DayText.short(entry.date))"
-                }
-            }
+            content.title = reminder.title
+            content.body = reminder.body
             content.sound = .default
             content.threadIdentifier = "bill-reminders"
             content.categoryIdentifier = BillReminderScheduler.categoryIdentifier
 
-            let id: String
-            if effectiveMasked {
-                id = BillReminderScheduler.identifierPrefix + "masked-\(entry.date)-\(idx)"
-            } else {
-                let stableSlug = TextFold.key(entry.item).prefix(24)
-                id = BillReminderScheduler.identifierPrefix + "\(entry.date)-\(idx)-\(stableSlug)-\(entry.amount)"
-            }
+            let id = BillReminderScheduler.identifierPrefix + "slot-\(idx)"
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
             let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
             try? await center.add(request)

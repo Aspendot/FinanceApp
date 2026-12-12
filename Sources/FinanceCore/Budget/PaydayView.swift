@@ -53,9 +53,9 @@ public struct PaydayView: Codable, Sendable, Equatable {
             return nil
         }
 
-        let period = timeline.filter { $0.next != true && $0.date < next.date }
+        let period = timeline.filter { $0.next != true && $0.event != true && $0.date < next.date }
         let ins = period.filter { $0.amount < 0 && $0.borrowed != true && $0.cardBilled != true }
-        let outs = period.filter { $0.amount > 0 && $0.cardBilled != true }
+        let outs = period.filter { $0.amount > 0 && $0.cardBilled != true && $0.borrowed != true }
         let borrowed = period.filter { $0.borrowed == true }
 
         let inSum = -ins.reduce(0) { $0 + $1.amount }
@@ -123,6 +123,11 @@ public struct LiveAccountBalance: Identifiable, Sendable, Equatable {
     public var postCoverageDelta: Int
     /// Net outflow from unsettled debit-card email notices linked to this bank account.
     public var pendingDebitOutflow: Int
+    public var balanceCheck: BalanceCheck?
+    public var phonePaid = 0
+    public var provisionalTransfers: [BankMovement] = []
+    public var uncertainRows = 0
+    public var transferOutflow: Int { provisionalTransfers.reduce(0) { $0 + $1.amount } }
     /// Live estimated balance (`confirmedBalance + postCoverageDelta - pendingDebitOutflow`).
     public var estimatedBalance: Int
 
@@ -157,11 +162,15 @@ public struct LiveCashSummary: Sendable, Equatable {
     /// Scheduled bills before next payday that have not yet been paid (`done != true`).
     public var remainingBillsSum: Int
     public var remainingBillsCount: Int
-    /// Scheduled bills marked paid only on the phone (no bank row yet), held back from cash left so checking
-    /// a bill off manually never creates phantom extra cash before the bank debit posts.
+    /// Already deducted from cash now. This is a disclosure, never another reservation.
     public var phoneCheckedBillsSum: Int
-    /// Total scheduled bills still expected to leave bank accounts (`remainingBillsSum + phoneCheckedBillsSum`).
-    public var unsettledBillsSum: Int { remainingBillsSum + phoneCheckedBillsSum }
+    public var unassignedPayments: Int = 0
+    public var unsettledBillsSum: Int { remainingBillsSum }
+    public var oldestStatement: String? { accounts.map(\.asOf).min() }
+    public var needsReview: Bool { unassignedPayments > 0 || accounts.contains { $0.uncertainRows > 0 } }
+    public var hasLocalEstimate: Bool {
+        phoneCheckedBillsSum > 0 || accounts.contains { $0.balanceCheck != nil || !$0.provisionalTransfers.isEmpty }
+    }
     /// Confirmed non-borrowed inflows before next payday not yet received (`done != true` and `estimate != true`).
     public var remainingInflowsSum: Int
     /// Estimated or unconfirmed inflows before next payday (e.g. an unconfirmed bonus), kept OUT of
@@ -278,7 +287,9 @@ public struct LiveCashSummary: Sendable, Equatable {
         lastPayday: String? = nil,
         consumedBankRows: [TimelineReconciler.BankRow] = [],
         notices: [Notice] = [],
-        today: String? = nil
+        today: String? = nil,
+        evidence: CashEvidence = CashEvidence(),
+        timeline: [TimelineEntry]? = nil
     ) -> LiveCashSummary? {
         guard !accountBalances.isEmpty else { return nil }
 
@@ -290,13 +301,15 @@ public struct LiveCashSummary: Sendable, Equatable {
             let amount: Int
         }
         var consumedCounts: [RowSignature: Int] = [:]
-        for row in consumedBankRows {
+        for row in consumedBankRows where row.transactionID == nil {
             consumedCounts[RowSignature(source: row.source, date: row.date, amount: row.amount), default: 0] += 1
         }
 
+        var appliedAfterCheck: [String: Set<String>] = [:]
         var liveAccounts: [LiveAccountBalance] = []
         var anyPostCoverageRows = false
-        var postBalanceOutflows: [(dayNum: Int, amount: Int, foldedDescription: String)] = []
+        var postBalanceOutflows: [(dayNum: Int, amount: Int, foldedDescription: String, source: String, id: String?)] = []
+        var claimedIDs = Set(consumedBankRows.compactMap(\.transactionID))
 
         for account in accountBalances {
             let resolvedLabel = sourceLabels[account.source] ?? account.label
@@ -331,15 +344,33 @@ public struct LiveCashSummary: Sendable, Equatable {
             if !matchingBankRows.isEmpty {
                 anyPostCoverageRows = true
                 for row in matchingBankRows where row.amount > 0 {
+                    if let id = row.transactionID, claimedIDs.contains(id) { continue }
                     let sig = RowSignature(source: row.source, date: row.date, amount: row.amount)
                     if let used = consumedCounts[sig], used > 0 {
                         consumedCounts[sig] = used - 1
                         continue
                     }
                     if let dayNum = JST.dayNumber(row.date) {
-                        postBalanceOutflows.append((dayNum, row.amount, TextFold.key(row.description)))
+                        postBalanceOutflows.append((dayNum, row.amount, TextFold.key(row.description), account.source, row.transactionID))
                     }
                 }
+            }
+            let check = evidence.balanceCheck(for: account, today: today)
+            var uncertain = 0
+            if let check {
+                let alreadySeen = Set(check.seenBankIDs)
+                matchingBankRows = matchingBankRows.filter { row in
+                    if row.date != check.day { return row.date > check.day }
+                    if let id = row.transactionID {
+                        if alreadySeen.contains(id) { return false }
+                        if let time = evidence.rowTimes[id] { return time > check.observedAt }
+                    }
+                    uncertain += 1
+                    return false
+                }
+                // Earlier and date-only rows can settle open bills, but cannot replace
+                // a later phone payment unless they also changed the checked balance.
+                appliedAfterCheck[account.source] = Set(matchingBankRows.compactMap(\.transactionID))
             }
             let postDelta = -matchingBankRows.reduce(0) { $0 + $1.amount }
 
@@ -353,34 +384,39 @@ public struct LiveCashSummary: Sendable, Equatable {
                     debitSourceNames.insert(label)
                 }
             }
-            let pendingOutflow: Int
-            if debitSourceNames.isEmpty {
-                pendingOutflow = 0
-            } else {
-                pendingOutflow = pendingItems
-                    .filter { item in
-                        guard item.isPending && item.date >= account.asOf else { return false }
-                        if debitSourceNames.contains(item.source) { return true }
-                        if let funding = item.fundingSource, debitSourceNames.contains(funding) { return true }
-                        return false
+            var pendingOutflow = 0
+            for (index, item) in pendingItems.enumerated() {
+                guard item.isPending, item.date >= account.asOf,
+                      debitSourceNames.contains(item.fundingSource ?? item.source) else { continue }
+                if let check {
+                    if item.date < check.day { continue }
+                    if item.date == check.day {
+                        guard evidence.pendingTimes.indices.contains(index), let time = evidence.pendingTimes[index] else {
+                            uncertain += 1
+                            continue
+                        }
+                        if time <= check.observedAt { continue }
                     }
-                    .reduce(0) { $0 + $1.amount }
+                }
+                pendingOutflow += item.amount
             }
 
-            let estimated = account.balance + postDelta - pendingOutflow
-            liveAccounts.append(LiveAccountBalance(
+            var projected = LiveAccountBalance(
                 source: account.source,
                 label: account.label,
                 confirmedBalance: account.balance,
                 asOf: account.asOf,
                 postCoverageDelta: postDelta,
                 pendingDebitOutflow: pendingOutflow,
-                estimatedBalance: estimated
-            ))
+                estimatedBalance: (check?.balance ?? account.balance) + postDelta - pendingOutflow
+            )
+            projected.balanceCheck = check
+            projected.uncertainRows = uncertain
+            evidence.applyMovements(to: &projected, rows: matchingBankRows, today: today, unavailableIDs: &claimedIDs)
+            liveAccounts.append(projected)
         }
 
         let confirmedTotal = liveAccounts.reduce(0) { $0 + $1.confirmedBalance }
-        let estimatedTotal = liveAccounts.reduce(0) { $0 + $1.estimatedBalance }
         let totalPendingDebit = liveAccounts.reduce(0) { $0 + $1.pendingDebitOutflow }
 
         // Release an unmatched manual bill (no `match` rule) only when an unconsumed post-asOf bank outflow
@@ -411,16 +447,28 @@ public struct LiveCashSummary: Sendable, Equatable {
             return false
         }
 
-        var availablePostOutflows = postBalanceOutflows
+        var availablePostOutflows = postBalanceOutflows.filter { row in
+            guard let id = row.id else { return true }
+            return !claimedIDs.contains(id)
+        }
         func consumeMatchingPostOutflow(for entry: TimelineEntry) -> Bool {
             // Entries with an explicit `match` rule are settled exclusively by `TimelineReconciler`.
             guard entry.match == nil, entry.amount > 0, let entryDay = JST.dayNumber(entry.date) else { return false }
-            if let idx = availablePostOutflows.firstIndex(where: {
-                $0.amount == entry.amount
-                    && (-2...5).contains($0.dayNum - entryDay)
-                    && descriptionMatchesEntry($0.foldedDescription, entry: entry)
-            }) {
-                availablePostOutflows.remove(at: idx)
+            let checkoff = evidence.matchingCheckoff(entry)
+            let anchor = checkoff.flatMap { $0.source == nil ? nil : JST.dayNumber(JST.day($0.checkedAt)) } ?? entryDay
+            let candidates = availablePostOutflows.indices.filter { idx in
+                let row = availablePostOutflows[idx]
+                if let payment = checkoff, let allowed = appliedAfterCheck[row.source],
+                   let reading = evidence.edits.balanceChecks[row.source],
+                   JST.timestamp(payment.checkedAt) > reading.observedAt,
+                   row.id.map({ allowed.contains($0) }) != true { return false }
+                return (checkoff?.source == nil || checkoff?.source == row.source)
+                    && row.amount == (checkoff?.paidAmount ?? entry.amount)
+                    && (-2...5).contains(row.dayNum - anchor)
+                    && descriptionMatchesEntry(row.foldedDescription, entry: entry)
+            }
+            if candidates.count == 1, let idx = candidates.first {
+                if let id = availablePostOutflows.remove(at: idx).id { claimedIDs.insert(id) }
                 return true
             }
             return false
@@ -436,13 +484,15 @@ public struct LiveCashSummary: Sendable, Equatable {
             return true
         }
         let remainingBillsSum = remainingBills.reduce(0) { $0 + $1.amount }
-        let phoneCheckedBills = (payday?.outs ?? []).filter { entry in
+        let phoneCheckedBills = (timeline ?? payday?.outs ?? []).filter { entry in
+            guard entry.amount > 0, entry.cardBilled != true, entry.event != true, entry.borrowed != true else { return false }
             let isPhoneChecked = entry.phoneChecked == true
                 || BillCheckoff.matches(entry, in: phoneCheckedBillKeys)
             guard entry.done == true, isPhoneChecked else {
                 return false
             }
-            guard isPhoneCheckedHoldActive(for: entry, lastPayday: lastPayday, today: today) else {
+            guard evidence.matchingCheckoff(entry)?.source != nil
+                    || isPhoneCheckedHoldActive(for: entry, lastPayday: lastPayday, today: today) else {
                 return false
             }
             // Once the debit actually posts after account.asOf, release the temporary phone hold.
@@ -452,7 +502,9 @@ public struct LiveCashSummary: Sendable, Equatable {
             }
             return true
         }
-        let phoneCheckedSum = phoneCheckedBills.reduce(0) { $0 + $1.amount }
+        let payments = evidence.applyPayments(phoneCheckedBills, to: &liveAccounts, labels: sourceLabels, today: today)
+        let phoneCheckedSum = payments.total
+        let estimatedTotal = liveAccounts.reduce(0) { $0 + $1.estimatedBalance } - payments.unassigned
 
         let openInflows = payday?.ins.filter { entry in
             guard entry.done != true && entry.borrowed != true else { return false }
@@ -818,12 +870,12 @@ public struct LiveCashSummary: Sendable, Equatable {
         }
         let openBorrowedSum = creditSources.reduce(0) { $0 + $1.amount }
 
-        let cashLeft = estimatedTotal + confirmedInflowsSum - remainingBillsSum - phoneCheckedSum
+        let cashLeft = estimatedTotal + confirmedInflowsSum - remainingBillsSum
         let hasEstimateLine = remainingBills.contains { $0.estimate == true }
             || openInflows.contains { isConfirmedPendingInflow($0, lastPayday: lastPayday, today: today) && $0.estimate == true }
         let isEstimate = totalPendingDebit != 0 || anyPostCoverageRows || phoneCheckedSum != 0 || hasEstimateLine
 
-        return LiveCashSummary(
+        var summary = LiveCashSummary(
             accounts: liveAccounts,
             confirmedBankCash: confirmedTotal,
             estimatedBankCash: estimatedTotal,
@@ -840,5 +892,9 @@ public struct LiveCashSummary: Sendable, Equatable {
             isEstimate: isEstimate,
             postBalanceMatchedKeys: postBalanceMatchedKeys
         )
+        summary.unassignedPayments = payments.unassigned
+        summary.isEstimate = summary.isEstimate || summary.hasLocalEstimate || summary.needsReview
+            || liveAccounts.contains { $0.asOf < (today ?? $0.asOf) }
+        return summary
     }
 }

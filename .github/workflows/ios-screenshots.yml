@@ -197,7 +197,9 @@ jobs:
             sleep 1
 
             local launch_out
-            if ! launch_out=$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -demo -screen "$screen" -appearance "$appearance" 2>&1); then
+            local privacy_flag=""
+            if [[ "$name" == *-masked ]]; then privacy_flag="-masked"; fi
+            if ! launch_out=$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -demo -screen "$screen" -appearance "$appearance" $privacy_flag 2>&1); then
               echo "::error::Failed to launch Finance for ${name}: ${launch_out}"
               dump_failure_logs "$name"
               return 1
@@ -258,17 +260,21 @@ jobs:
             echo "Captured ${out} (${last_stats})"
           }
 
-          for screen in now payments months months-cycle more targets ask runway review scan-receipt scanner-settings; do
+          for screen in now payments months months-cycle more targets ask runway review quick-add debt-payoff scan-receipt scanner-settings check-balance bank-transfer; do
             capture "${screen}-light" "$screen" light large
           done
 
-          for screen in now payments months runway review more; do
+          for screen in now payments months runway review more check-balance bank-transfer; do
             capture "${screen}-dark" "$screen" dark large
           done
 
+          capture "now-light-masked" now light large
+          capture "payments-dark-masked" payments dark large
+          capture "runway-light-masked" runway light large
           capture "now-light-ax5" now light accessibility-extra-extra-extra-large
           capture "payments-light-ax5" payments light accessibility-extra-extra-extra-large
           capture "months-light-ax5" months light accessibility-extra-extra-extra-large
+          capture "check-balance-light-ax5" check-balance light accessibility-extra-extra-extra-large
           capture "runway-light-ax5" runway light accessibility-extra-extra-extra-large
 
           ls -lh screenshots

@@ -157,11 +157,11 @@ public enum CashFlowForecast {
         let horizon = max(7, min(180, days))
         let endDate = JST.addingDays(horizon - 1, to: today) ?? today
 
-        // 1. Start from user override, else real bank cash (minus phone-only checkoffs whose bank debit hasn't posted),
+        // 1. Start from user override, else cash now including phone payments,
         //    else fall back to payday cycle math for legacy bundles without accountBalances.
         let startingCash: Int = {
             if let override = startingCashOverride { return override }
-            if let liveCash { return liveCash.estimatedBankCash - liveCash.phoneCheckedBillsSum }
+            if let liveCash { return liveCash.estimatedBankCash }
             if let breakdown = paydayBreakdown {
                 return breakdown.receivedInSum - breakdown.paidBillsSum - breakdown.dayToDaySpentSincePayday
             }

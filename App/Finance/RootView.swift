@@ -154,57 +154,10 @@ struct RootView: View {
         mainTabs
             .sheet(item: $session.activeSheet) { sheet in
                 Group {
-                    switch sheet {
-                    case .quickAdd:
-                        QuickAddSheet()
-                    case .scanReceipt:
-                        ReceiptScanSheet()
-                    case .ask:
-                        AskFinanceSheet()
-                    case .debtPayoff:
-                        DebtPayoffSheet()
-                    case .targets:
-                        if let data = session.resolvedData(from: model) {
-                            let mode = session.periodMode
-                            let periods = data.periods(for: mode)
-                            let totals = data.totals(for: mode)
-                            let selectedID = (mode == .payCycle ? session.monthsSelectedCycleID : session.monthsSelectedMonth)
-                                ?? periods.last?.id ?? ""
-                            let partialID = periods.last(where: { $0.isInProgress })?.id
-                            let resolvedPlanSummary = PlanSummary.compute(
-                                plan: data.effectivePlan,
-                                planWindow: mode == .calendarMonth ? data.bundle.planWindow : nil,
-                                totalsByMonth: totals,
-                                selectedMonth: selectedID,
-                                currentMonth: periods.last?.id ?? selectedID,
-                                inProgressMonth: partialID
-                            )
-                            let pace = periods.first(where: { $0.id == selectedID })?.paceProgress(on: session.today)
-                                ?? data.currentPeriod(for: mode, today: session.today)?.paceProgress(on: session.today)
-                            NavigationStack {
-                                WhereToCutView(
-                                    plan: resolvedPlanSummary,
-                                    isPresentedModally: true,
-                                    activePace: pace
-                                )
-                            }
-                        } else {
-                            NoDataView()
-                        }
-                    case .reviewInbox:
-                        ReviewInboxSheet()
-                    case .runway:
-                        CashFlowRunwayView()
-                    case .addReminder(let title, let date, let note):
-                        AddReminderSheet(defaultTitle: title, defaultDate: date, defaultNote: note)
-                    case .subscriptionDetail(let sub):
-                        SubscriptionDetailSheet(subscription: sub)
-                    case .debtDetail(let debt):
-                        DebtDetailSheet(debt: debt)
-                    case .categoryDetail(let name, let periodID):
-                        CategoryDetailSheet(categoryName: name, periodID: periodID)
-                    case .merchantDetail(let name, let periodID):
-                        MerchantDetailSheet(merchantName: name, periodID: periodID)
+                    if session.privacyMasked {
+                        PrivacyNotice()
+                    } else {
+                        sheetContent(sheet)
                     }
                 }
                 .tint(Theme.accent)
@@ -222,8 +175,66 @@ struct RootView: View {
             ) {
                 Button("OK", role: .cancel) { csvImportAlertMessage = nil }
             } message: {
-                Text(csvImportAlertMessage ?? "")
+                Text(session.privacyMasked ? "Open Imports in More to check your records." : (csvImportAlertMessage ?? ""))
             }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .cashEntry(let mode):
+            CashEntrySheet(mode: mode)
+        case .quickAdd:
+            QuickAddSheet()
+        case .scanReceipt:
+            ReceiptScanSheet()
+        case .ask:
+            AskFinanceSheet()
+        case .debtPayoff:
+            DebtPayoffSheet()
+        case .targets:
+            if let data = session.resolvedData(from: model) {
+                let mode = session.periodMode
+                let periods = data.periods(for: mode)
+                let totals = data.totals(for: mode)
+                let selectedID = (mode == .payCycle ? session.monthsSelectedCycleID : session.monthsSelectedMonth)
+                    ?? periods.last?.id ?? ""
+                let partialID = periods.last(where: { $0.isInProgress })?.id
+                let resolvedPlanSummary = PlanSummary.compute(
+                    plan: data.effectivePlan,
+                    planWindow: mode == .calendarMonth ? data.bundle.planWindow : nil,
+                    totalsByMonth: totals,
+                    selectedMonth: selectedID,
+                    currentMonth: periods.last?.id ?? selectedID,
+                    inProgressMonth: partialID
+                )
+                let pace = periods.first(where: { $0.id == selectedID })?.paceProgress(on: session.today)
+                    ?? data.currentPeriod(for: mode, today: session.today)?.paceProgress(on: session.today)
+                NavigationStack {
+                    WhereToCutView(
+                        plan: resolvedPlanSummary,
+                        isPresentedModally: true,
+                        activePace: pace
+                    )
+                }
+            } else {
+                NoDataView()
+            }
+        case .reviewInbox:
+            ReviewInboxSheet()
+        case .runway:
+            CashFlowRunwayView()
+        case .addReminder(let title, let date, let note):
+            AddReminderSheet(defaultTitle: title, defaultDate: date, defaultNote: note)
+        case .subscriptionDetail(let sub):
+            SubscriptionDetailSheet(subscription: sub)
+        case .debtDetail(let debt):
+            DebtDetailSheet(debt: debt)
+        case .categoryDetail(let name, let periodID):
+            CategoryDetailSheet(categoryName: name, periodID: periodID)
+        case .merchantDetail(let name, let periodID):
+            MerchantDetailSheet(merchantName: name, periodID: periodID)
+        }
     }
 
     private var mainTabs: some View {
@@ -240,6 +251,25 @@ struct RootView: View {
             Tab("More", systemImage: "slider.horizontal.3", value: AppTab.more) {
                 MoreView()
             }
+        }
+    }
+}
+
+/// Keep free text, amount editors and interactive charts out of the accessibility tree.
+struct PrivacyNotice: View {
+    @EnvironmentObject private var session: AppSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Privacy Mode", systemImage: "eye.slash")
+        } description: {
+            Text("Amounts, notes and charts are hidden. Turning off Privacy Mode also reveals amounts in widgets and alerts.")
+        } actions: {
+            Button("Turn off Privacy Mode") { session.privacyMasked = false }
+                .buttonStyle(.borderedProminent)
+            Button("Cancel") { dismiss() }
+                .frame(minHeight: 44)
         }
     }
 }

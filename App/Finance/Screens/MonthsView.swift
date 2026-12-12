@@ -433,7 +433,7 @@ struct MonthsView: View {
                                 Text(privacyMasked ? MaskedMoney.yen(item.amount, masked: true) : "\(MaskedMoney.yen(item.amount, masked: false)) · \(pct)%")
                                     .font(.subheadline.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(item.amount > 0 ? Theme.ink : Theme.muted)
+                                    .foregroundStyle(privacyMasked || item.amount > 0 ? Theme.ink : Theme.muted)
                                     .padding(.leading, 20)
                             }
                         } else {
@@ -449,7 +449,7 @@ struct MonthsView: View {
                                 Text(MaskedMoney.yen(item.amount, masked: privacyMasked))
                                     .font(.subheadline.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(item.amount > 0 ? Theme.ink : Theme.muted)
+                                    .foregroundStyle(privacyMasked || item.amount > 0 ? Theme.ink : Theme.muted)
                                 Text(privacyMasked ? "••%" : "\(pct)%")
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()
@@ -857,7 +857,7 @@ struct MonthsView: View {
                             }
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(MaskedMoney.redactText(shop.merchant, masked: privacyMasked))
+                                    Text(privacyMasked ? "Merchant" : shop.merchant)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Theme.ink)
                                         .lineLimit(1)

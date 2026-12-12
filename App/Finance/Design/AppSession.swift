@@ -26,6 +26,7 @@ enum MoreDestination: String, Hashable {
 /// Modal sheets launchable from any primary tab, deep links, or demo arguments.
 enum ActiveSheet: Identifiable, Equatable {
     case quickAdd
+    case cashEntry(CashEntryMode)
     case scanReceipt
     case ask
     case debtPayoff
@@ -40,6 +41,7 @@ enum ActiveSheet: Identifiable, Equatable {
 
     var id: String {
         switch self {
+        case .cashEntry(let mode): return mode.id
         case .quickAdd: return "quickAdd"
         case .scanReceipt: return "scanReceipt"
         case .ask: return "ask"
@@ -108,7 +110,7 @@ final class AppSession: ObservableObject {
         self.morePath = target.destination.map { [$0] } ?? []
         self.activeSheet = target.sheet
         self.periodMode = target.periodMode
-        let initialPrivacyMasked = demo ? false : SharedStore.privacyMasked
+        let initialPrivacyMasked = demo ? arguments.contains("-masked") : SharedStore.privacyMasked
         self.privacyMasked = initialPrivacyMasked
         if !demo {
             SharedStore.privacyMasked = initialPrivacyMasked
@@ -218,6 +220,10 @@ final class AppSession: ObservableObject {
         guard url.scheme?.lowercased() == "financeapp" else { return false }
         let host = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
         switch host {
+        case "bank-transfer", "check-balance":
+            selectedTab = .now
+            activeSheet = .cashEntry(host == "bank-transfer" ? .transfer(nil) : .balance(nil))
+            return true
         case "quick-add", "add":
             selectedTab = .now
             activeSheet = .quickAdd
@@ -287,6 +293,10 @@ final class AppSession: ObservableObject {
             return (.months, nil, .targets, .calendarMonth)
         case "debt-payoff", "payoff":
             return (.now, nil, .debtPayoff, .calendarMonth)
+        case "check-balance":
+            return (.now, nil, .cashEntry(.balance(nil)), .calendarMonth)
+        case "bank-transfer":
+            return (.now, nil, .cashEntry(.transfer(nil)), .calendarMonth)
         case "quick-add":
             return (.now, nil, .quickAdd, .calendarMonth)
         case "scan-receipt":

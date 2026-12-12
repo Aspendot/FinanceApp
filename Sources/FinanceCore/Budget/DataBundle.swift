@@ -158,6 +158,10 @@ public struct TimelineEntry: Codable, Sendable, Hashable {
     /// True when marked paid only on the phone (awaiting bank confirmation), so cash remains held
     /// and the user can still undo the checkoff after a PC bundle round-trip.
     public var phoneChecked: Bool?
+    /// Set only while a payment notice is the strongest evidence of payment.
+    public var noticePending: Bool?
+    /// Local display metadata so a legacy key still uses the original planned amount after editing.
+    var originalPlannedAmount: Int?
     public var next: Bool?
     public var borrowed: Bool?
     public var estimate: Bool?
@@ -223,7 +227,7 @@ public struct TimelineEntry: Codable, Sendable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, date, item, amount, note, payday, done, phoneChecked, next, borrowed, estimate, event, label, match, recurring
-        case cardBilled, billedAmount, rollBusinessDay, nominalDay
+        case cardBilled, billedAmount, rollBusinessDay, nominalDay, noticePending
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,6 +239,7 @@ public struct TimelineEntry: Codable, Sendable, Hashable {
         note = try c.decodeIfPresent(String.self, forKey: .note)
         payday = try c.decodeIfPresent(Bool.self, forKey: .payday)
         done = try c.decodeIfPresent(Bool.self, forKey: .done)
+        noticePending = try c.decodeIfPresent(Bool.self, forKey: .noticePending)
         phoneChecked = try c.decodeIfPresent(Bool.self, forKey: .phoneChecked)
         next = try c.decodeIfPresent(Bool.self, forKey: .next)
         borrowed = try c.decodeIfPresent(Bool.self, forKey: .borrowed)
@@ -351,19 +356,23 @@ public struct SubscriptionEntry: Codable, Sendable, Equatable {
     /// Optional date (`"YYYY-MM-DD"`) when a cancelled/stopped subscription was turned off,
     /// so charges on or before that date don't raise false resurrected-charge alerts.
     public var stoppedDate: String?
+    /// Additional descriptors supplied by the statement owner.
+    public var billingAliases: [String]?
 
     public init(
         name: String,
         monthly: Int,
         via: String? = nil,
         status: String? = nil,
-        stoppedDate: String? = nil
+        stoppedDate: String? = nil,
+        billingAliases: [String]? = nil
     ) {
         self.name = name
         self.monthly = monthly
         self.via = via
         self.status = status
         self.stoppedDate = stoppedDate
+        self.billingAliases = billingAliases
     }
 }
 

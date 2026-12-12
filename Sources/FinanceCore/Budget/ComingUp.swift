@@ -138,7 +138,7 @@ public enum ComingUp {
         let cashNow = liveCash.estimatedBankCash
         let alreadyCleared = liveCash.postBalanceMatchedKeys
         var overdueUnpaid = 0
-        var pastPhoneHeld = 0
+        let pastPhoneHeld = 0
         var pastPendingInflows = 0
 
         let nextPaydayDate = groups.first { group in
@@ -156,10 +156,6 @@ public enum ComingUp {
                 if entry.amount > 0 {
                     if entry.done != true {
                         overdueUnpaid += entry.amount
-                    } else if (entry.phoneChecked == true || BillCheckoff.matches(entry, in: phoneCheckedBillKeys)),
-                              LiveCashSummary.isPhoneCheckedHoldActive(for: entry, lastPayday: lastPayday, today: today)
-                    {
-                        pastPhoneHeld += entry.amount
                     }
                 } else if LiveCashSummary.isConfirmedPendingInflow(entry, lastPayday: lastPayday, today: today) {
                     pastPendingInflows += -entry.amount
@@ -208,11 +204,7 @@ public enum ComingUp {
                     rowBalances.append(nil)
                     continue
                 }
-                let isUnsettledPhoneCheck = entry.done == true
-                    && entry.amount > 0
-                    && (entry.phoneChecked == true || BillCheckoff.matches(entry, in: phoneCheckedBillKeys))
-                    && LiveCashSummary.isPhoneCheckedHoldActive(for: entry, lastPayday: lastPayday, today: today)
-                if entry.done == true && !isUnsettledPhoneCheck {
+                if entry.done == true {
                     rowBalances.append(nil)
                     continue
                 }

@@ -23,6 +23,8 @@ struct WhereToCutView: View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: Theme.cardSpacing) {
                 summaryCard
+                let risks = BudgetPressure.estimates(rows: plan.active, elapsed: activePace)
+                if !risks.isEmpty && !privacyMasked { pressureCard(risks) }
                 if !plan.active.isEmpty {
                     activeTargetsCard
                 }
@@ -48,6 +50,29 @@ struct WhereToCutView: View {
             set: { inspectedCategory = $0?.id }
         )) { selected in
             CategoryDetailSheet(categoryName: selected.id, periodID: plan.selectedMonth)
+        }
+    }
+
+    private func pressureCard(_ risks: [BudgetPressure]) -> some View {
+        FinanceCard {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("At the current pace", symbol: "gauge.with.dots.needle.50percent")
+                Text("Estimated end of period if spending continues at this pace. One-off purchases can skew the estimate.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                ForEach(risks.prefix(4)) { risk in
+                    Button { inspectedCategory = risk.category } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(risk.category).font(.subheadline.weight(.semibold))
+                            Text("Est. \(MaskedMoney.yen(risk.projected, masked: privacyMasked)) · cap \(MaskedMoney.yen(risk.cap, masked: privacyMasked))")
+                                .font(.footnote).monospacedDigit().foregroundStyle(Theme.warnText)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 

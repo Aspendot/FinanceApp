@@ -30,3 +30,19 @@ struct OpenScanReceiptIntent: AppIntent {
         return .result()
     }
 }
+
+/// Opens the protected entry sheet. This action has no bank connection.
+struct OpenTransferIntent: AppIntent {
+    static let title: LocalizedStringResource = "Record a bank transfer"
+    static let description = IntentDescription("Record a transfer you already made. No money moves.")
+    static let openAppWhenRun: Bool = true
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    func perform() async throws -> some IntentResult {
+        SharedStore.setPendingAction("bank-transfer")
+        await MainActor.run {
+            NotificationCenter.default.post(name: .financePendingControlAction, object: "bank-transfer")
+        }
+        return .result()
+    }
+}

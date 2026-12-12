@@ -1,9 +1,10 @@
+import FinanceCore
 import AppIntents
 import SwiftUI
 import UIKit
 import WidgetKit
 
-struct SnapshotEntry: TimelineEntry {
+struct SnapshotEntry: WidgetKit.TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot
     let hasGroup: Bool
@@ -55,39 +56,16 @@ struct SnapshotProvider: TimelineProvider {
     /// Applies live Privacy Mode masking, recomputes `daysToPayday` from `paydayDate` in JST so countdowns
     /// never freeze overnight, and blanks expired figures once the target payday has passed.
     private static func adjustedSnapshot(_ raw: WidgetSnapshot, on date: Date) -> WidgetSnapshot {
-        var copy = raw
-        let shouldMask = SharedStore.privacyMasked
-        if shouldMask {
-            copy.value = "¥•••,•••"
-            copy.compactValue = "¥•••"
-            copy.billsSum = nil
-            copy.leftSum = nil
-            copy.borrowedSum = nil
-            if let spentRange = copy.detail.range(of: " · spent ") {
-                copy.detail = String(copy.detail[..<spentRange.lowerBound])
-            }
-            copy.detail = redactYen(copy.detail)
-            copy.upcomingBills = copy.upcomingBills?.enumerated().map { idx, bill in
-                WidgetBill(
-                    id: "masked-\(idx)",
-                    title: redactYen(bill.title),
-                    date: bill.date,
-                    dateLabel: bill.dateLabel,
-                    amount: 0,
-                    isEstimate: bill.isEstimate
-                )
-            }
-            copy.isPrivacyMasked = true
-        }
+        var copy = raw.protected(masked: SharedStore.privacyMasked)
         guard let paydayDate = copy.paydayDate,
-              let targetDay = dayNumber(paydayDate)
+              let targetDay = JST.dayNumber(paydayDate)
         else { return copy }
         let jst = TimeZone(secondsFromGMT: 9 * 3600)!
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = jst
         let c = cal.dateComponents([.year, .month, .day], from: date)
         guard let y = c.year, let m = c.month, let d = c.day,
-              let todayNum = dayNumber(String(format: "%04d-%02d-%02d", y, m, d))
+              let todayNum = JST.dayNumber(String(format: "%04d-%02d-%02d", y, m, d))
         else { return copy }
         if todayNum > targetDay {
             copy.title = "Payday passed"
@@ -111,32 +89,6 @@ struct SnapshotProvider: TimelineProvider {
         return copy
     }
 
-    private static func redactYen(_ text: String) -> String {
-        SharedMoneyRedactor.redact(text)
-    }
-
-    private static func dayNumber(_ text: String) -> Int? {
-        let p = text.split(separator: "-", omittingEmptySubsequences: false)
-        guard p.count == 3, p[0].count == 4, p[1].count == 2, p[2].count == 2,
-              let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]),
-              (1...12).contains(m)
-        else { return nil }
-        let maxDay: Int = {
-            switch m {
-            case 1, 3, 5, 7, 8, 10, 12: return 31
-            case 4, 6, 9, 11: return 30
-            case 2: return ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)) ? 29 : 28
-            default: return 0
-            }
-        }()
-        guard (1...maxDay).contains(d) else { return nil }
-        let yy = m <= 2 ? y - 1 : y
-        let era = (yy >= 0 ? yy : yy - 399) / 400
-        let yoe = yy - era * 400
-        let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-        return era * 146_097 + doe - 719_468
-    }
 }
 
 private enum WidgetPalette {
@@ -155,6 +107,12 @@ private enum WidgetPalette {
 struct FinanceWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: SnapshotEntry
+    private let snapshot: WidgetSnapshot
+
+    init(entry: SnapshotEntry) {
+        self.entry = entry
+        snapshot = entry.snapshot.protected(masked: SharedStore.privacyMasked)
+    }
 
     var body: some View {
         switch family {
@@ -193,24 +151,24 @@ struct FinanceWidgetView: View {
     }
 
     private var isNegative: Bool {
-        entry.snapshot.value.hasPrefix("−") || entry.snapshot.value.hasPrefix("-")
+        snapshot.value.hasPrefix("−") || snapshot.value.hasPrefix("-")
     }
 
     // MARK: - Small Home Screen
 
     private var systemSmallBody: some View {
-        let detailText = entry.hasGroup ? entry.snapshot.detail : "No shared data (App Group missing)"
+        let detailText = entry.hasGroup ? snapshot.detail : "No shared data (App Group missing)"
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(entry.snapshot.title.uppercased())
+                Text(snapshot.title.uppercased())
                     .font(.system(size: 10.5, weight: .semibold, design: .default))
                     .tracking(0.6)
                     .foregroundStyle(WidgetPalette.muted)
                     .lineLimit(1)
                     .privacySensitive()
                 Spacer(minLength: 2)
-                if let days = entry.snapshot.daysToPayday {
+                if let days = snapshot.daysToPayday {
                     Text("\(days)d")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .monospacedDigit()
@@ -221,7 +179,7 @@ struct FinanceWidgetView: View {
                 }
             }
 
-            Text(entry.snapshot.value)
+            Text(snapshot.value)
                 .font(.system(size: 27, weight: .bold, design: .rounded))
                 .tracking(-0.6)
                 .monospacedDigit()
@@ -229,9 +187,9 @@ struct FinanceWidgetView: View {
                 .minimumScaleFactor(0.55)
                 .lineLimit(1)
                 .privacySensitive()
-                .accessibilityLabel(Self.yenSpeech(entry.snapshot.value))
+                .accessibilityLabel(Self.yenSpeech(snapshot.value))
 
-            if let bills = entry.snapshot.billsSum, let left = entry.snapshot.leftSum, bills + abs(left) > 0 {
+            if let bills = snapshot.billsSum, let left = snapshot.leftSum, bills + abs(left) > 0 {
                 miniSplitBar(bills: bills, left: left)
             }
 
@@ -243,7 +201,7 @@ struct FinanceWidgetView: View {
 
             Spacer(minLength: 4)
 
-            if entry.hasGroup, let updated = Self.updatedLabel(entry.snapshot.updatedAt) {
+            if entry.hasGroup, let updated = Self.updatedLabel(snapshot.updatedAt) {
                 Rectangle()
                     .fill(WidgetPalette.line)
                     .frame(height: 0.5)
@@ -260,18 +218,18 @@ struct FinanceWidgetView: View {
     // MARK: - Medium Home Screen (Payday + Next Bills)
 
     private var systemMediumBody: some View {
-        let bills = entry.snapshot.upcomingBills ?? []
+        let bills = snapshot.upcomingBills ?? []
         return HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
-                    Text(entry.snapshot.title.uppercased())
+                    Text(snapshot.title.uppercased())
                         .font(.system(size: 10.5, weight: .semibold, design: .default))
                         .tracking(0.5)
                         .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                         .privacySensitive()
                     Spacer(minLength: 2)
-                    if let days = entry.snapshot.daysToPayday {
+                    if let days = snapshot.daysToPayday {
                         Text("\(days)d")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .monospacedDigit()
@@ -282,7 +240,7 @@ struct FinanceWidgetView: View {
                     }
                 }
 
-                Text(entry.snapshot.value)
+                Text(snapshot.value)
                     .font(.system(size: 27, weight: .bold, design: .rounded))
                     .tracking(-0.6)
                     .monospacedDigit()
@@ -290,13 +248,13 @@ struct FinanceWidgetView: View {
                     .minimumScaleFactor(0.55)
                     .lineLimit(1)
                     .privacySensitive()
-                    .accessibilityLabel(Self.yenSpeech(entry.snapshot.value))
+                    .accessibilityLabel(Self.yenSpeech(snapshot.value))
 
-                if let bSum = entry.snapshot.billsSum, let lSum = entry.snapshot.leftSum, bSum + abs(lSum) > 0 {
+                if let bSum = snapshot.billsSum, let lSum = snapshot.leftSum, bSum + abs(lSum) > 0 {
                     miniSplitBar(bills: bSum, left: lSum)
                 }
 
-                Text(entry.hasGroup ? entry.snapshot.detail : "App Group missing")
+                Text(entry.hasGroup ? snapshot.detail : "App Group missing")
                     .font(.caption)
                     .foregroundStyle(WidgetPalette.ink2)
                     .lineLimit(2)
@@ -304,7 +262,7 @@ struct FinanceWidgetView: View {
 
                 Spacer(minLength: 2)
 
-                if entry.hasGroup, let updated = Self.updatedLabel(entry.snapshot.updatedAt) {
+                if entry.hasGroup, let updated = Self.updatedLabel(snapshot.updatedAt) {
                     Text(updated)
                         .font(.caption2)
                         .monospacedDigit()
@@ -327,14 +285,14 @@ struct FinanceWidgetView: View {
                     .lineLimit(1)
 
                 if bills.isEmpty {
-                    Text("No unpaid bills before payday.")
+                    Text(snapshot.isPrivacyMasked == true ? "Privacy Mode" : "No open bills before payday.")
                         .font(.caption)
                         .foregroundStyle(WidgetPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 } else {
                     ForEach(bills.prefix(3)) { bill in
-                        let masked = entry.snapshot.isPrivacyMasked == true
+                        let masked = snapshot.isPrivacyMasked == true
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(bill.title)
@@ -366,33 +324,33 @@ struct FinanceWidgetView: View {
     // MARK: - Lock Screen Accessories
 
     private var accessoryRectangularBody: some View {
-        let updated = entry.hasGroup ? Self.updatedLabel(entry.snapshot.updatedAt) : nil
-        let nextBill = entry.snapshot.upcomingBills?.first
-        let masked = entry.snapshot.isPrivacyMasked == true
+        let updated = entry.hasGroup ? Self.updatedLabel(snapshot.updatedAt) : nil
+        let nextBill = snapshot.upcomingBills?.first
+        let masked = snapshot.isPrivacyMasked == true
         let footer: String
         if let nextBill, entry.hasGroup {
             let billAmt = masked ? "¥•••,•••" : "¥\(nextBill.amount.formatted())"
             footer = "Next: \(nextBill.title) \(billAmt)"
         } else {
-            footer = updated ?? (entry.hasGroup ? entry.snapshot.detail : "App Group missing")
+            footer = updated ?? (entry.hasGroup ? snapshot.detail : "App Group missing")
         }
 
         return VStack(alignment: .leading, spacing: 2) {
-            Text(entry.snapshot.title.uppercased())
+            Text(snapshot.title.uppercased())
                 .font(.system(size: 10, weight: .semibold, design: .default))
                 .tracking(0.5)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .privacySensitive()
 
-            Text(entry.snapshot.value)
+            Text(snapshot.value)
                 .font(.system(size: 22, weight: .bold, design: .rounded))
                 .tracking(-0.4)
                 .monospacedDigit()
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .privacySensitive()
-                .accessibilityLabel(Self.yenSpeech(entry.snapshot.value))
+                .accessibilityLabel(Self.yenSpeech(snapshot.value))
 
             Text(footer)
                 .font(.caption2)
@@ -405,9 +363,9 @@ struct FinanceWidgetView: View {
     }
 
     private var accessoryCircularBody: some View {
-        let progress = min(1.0, max(0.0, entry.snapshot.cycleProgress ?? 0))
-        let daysText = entry.snapshot.daysToPayday.map { "\($0)d" } ?? "–"
-        let valueText = entry.snapshot.compactValue ?? entry.snapshot.value
+        let progress = min(1.0, max(0.0, snapshot.cycleProgress ?? 0))
+        let daysText = snapshot.daysToPayday.map { "\($0)d" } ?? "–"
+        let valueText = snapshot.compactValue ?? snapshot.value
 
         return Gauge(value: progress) {
             Text("Payday")
@@ -428,8 +386,8 @@ struct FinanceWidgetView: View {
     }
 
     private var accessoryInlineBody: some View {
-        let compact = entry.snapshot.compactValue ?? entry.snapshot.value
-        let text = entry.snapshot.daysToPayday.map { "\(compact) left · \($0)d" } ?? "\(compact) · Finance"
+        let compact = snapshot.compactValue ?? snapshot.value
+        let text = snapshot.daysToPayday.map { "\(compact) left · \($0)d" } ?? "\(compact) · Finance"
         return Text(text)
             .privacySensitive()
     }
@@ -464,7 +422,7 @@ struct FinanceWidgetView: View {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
         formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "MMM d, HH:mm"
-        return "Updated " + formatter.string(from: date)
+        return "Calculated " + formatter.string(from: date)
     }
 
     private static func yenSpeech(_ value: String) -> String {
@@ -491,6 +449,7 @@ struct FinanceWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "FinanceWidget", provider: SnapshotProvider()) { entry in
             FinanceWidgetView(entry: entry)
+                .privacySensitive()
         }
         .configurationDisplayName("Finance")
         .description("Until payday balance and upcoming bills shared by the Finance app.")
@@ -530,11 +489,24 @@ struct ScanReceiptControlWidget: ControlWidget {
     }
 }
 
+struct RecordTransferControlWidget: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "RecordTransferControlWidget") {
+            ControlWidgetButton(action: OpenTransferIntent()) {
+                Label("Record transfer", systemImage: "arrow.left.arrow.right")
+            }
+        }
+        .displayName("Record transfer")
+        .description("Record a transfer already made in your bank app.")
+    }
+}
+
 @main
 struct FinanceWidgetBundle: WidgetBundle {
     var body: some Widget {
         FinanceWidget()
         QuickAddControlWidget()
         ScanReceiptControlWidget()
+        RecordTransferControlWidget()
     }
 }

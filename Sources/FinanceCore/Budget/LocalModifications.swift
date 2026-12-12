@@ -111,7 +111,13 @@ public struct BillCheckoff: Codable, Sendable, Hashable {
     public var key: String
     public var checkedAt: Date
 
-    public init(key: String, checkedAt: Date = Date()) {
+    /// Optional account and actual amount recorded at payment time.
+    public var source: String?
+    public var paidAmount: Int?
+
+    public init(key: String, checkedAt: Date = Date(), source: String? = nil, paidAmount: Int? = nil) {
+        self.source = source
+        self.paidAmount = paidAmount
         self.key = key
         self.checkedAt = checkedAt
     }
@@ -126,7 +132,7 @@ public struct BillCheckoff: Codable, Sendable, Hashable {
     }
 
     public static func legacyKey(for entry: TimelineEntry) -> String {
-        "\(entry.date)|\(entry.item)|\(entry.amount)"
+        "\(entry.date)|\(entry.item)|\(entry.originalPlannedAmount ?? entry.amount)"
     }
 
     public static func matches(_ entry: TimelineEntry, in keys: Set<String>) -> Bool {
@@ -186,6 +192,8 @@ public struct LocalModifications: Codable, Sendable, Equatable {
     public var importedEntries: [ManualEntry]
     public var categoryOverrides: [CategoryOverride]
     public var billCheckoffs: [BillCheckoff]
+    public var balanceChecks: [String: BalanceCheck]
+    public var bankMovements: [BankMovement]
     public var dismissedAlertIDs: Set<String>
     /// Category name -> edited monthly yen cap synced back to PC.
     public var targetOverrides: [String: Int]
@@ -217,6 +225,8 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         importedEntries: [ManualEntry] = [],
         categoryOverrides: [CategoryOverride] = [],
         billCheckoffs: [BillCheckoff] = [],
+        balanceChecks: [String: BalanceCheck] = [:],
+        bankMovements: [BankMovement] = [],
         dismissedAlertIDs: Set<String> = [],
         targetOverrides: [String: Int] = [:],
         debtBalanceOverrides: [String: Int] = [:],
@@ -234,6 +244,8 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         self.importedEntries = importedEntries
         self.categoryOverrides = categoryOverrides
         self.billCheckoffs = billCheckoffs
+        self.balanceChecks = balanceChecks
+        self.bankMovements = bankMovements
         self.dismissedAlertIDs = dismissedAlertIDs
         self.targetOverrides = targetOverrides
         self.debtBalanceOverrides = debtBalanceOverrides
@@ -248,6 +260,7 @@ public struct LocalModifications: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case balanceChecks, bankMovements
         case version, manualEntries, importedEntries, categoryOverrides, billCheckoffs, dismissedAlertIDs
         case targetOverrides, debtBalanceOverrides, debtBalanceOverrideDates, debtBalanceOverrideTimestamps
         case customReminders, deletedCustomReminderIDs, reviewedItemKeys
@@ -260,6 +273,8 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         manualEntries = try c.decodeIfPresent([ManualEntry].self, forKey: .manualEntries) ?? []
         importedEntries = try c.decodeIfPresent([ManualEntry].self, forKey: .importedEntries) ?? []
         categoryOverrides = try c.decodeIfPresent([CategoryOverride].self, forKey: .categoryOverrides) ?? []
+        balanceChecks = try c.decodeIfPresent([String: BalanceCheck].self, forKey: .balanceChecks) ?? [:]
+        bankMovements = try c.decodeIfPresent([BankMovement].self, forKey: .bankMovements) ?? []
         billCheckoffs = try c.decodeIfPresent([BillCheckoff].self, forKey: .billCheckoffs) ?? []
         dismissedAlertIDs = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedAlertIDs) ?? []
         targetOverrides = try c.decodeIfPresent([String: Int].self, forKey: .targetOverrides) ?? [:]
@@ -272,6 +287,29 @@ public struct LocalModifications: Codable, Sendable, Equatable {
         deletedEntryFingerprints = try c.decodeIfPresent(Set<String>.self, forKey: .deletedEntryFingerprints) ?? []
         deletedEntryFingerprintCounts = try c.decodeIfPresent([String: Int].self, forKey: .deletedEntryFingerprintCounts) ?? [:]
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
+    }
+
+    /// Sorted JSON keys alone do not stabilize Set iteration across launches.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(manualEntries, forKey: .manualEntries)
+        try c.encode(importedEntries, forKey: .importedEntries)
+        try c.encode(categoryOverrides, forKey: .categoryOverrides)
+        try c.encode(billCheckoffs, forKey: .billCheckoffs)
+        try c.encode(balanceChecks, forKey: .balanceChecks)
+        try c.encode(bankMovements, forKey: .bankMovements)
+        try c.encode(dismissedAlertIDs.sorted(), forKey: .dismissedAlertIDs)
+        try c.encode(targetOverrides, forKey: .targetOverrides)
+        try c.encode(debtBalanceOverrides, forKey: .debtBalanceOverrides)
+        try c.encode(debtBalanceOverrideDates, forKey: .debtBalanceOverrideDates)
+        try c.encode(debtBalanceOverrideTimestamps, forKey: .debtBalanceOverrideTimestamps)
+        try c.encode(customReminders, forKey: .customReminders)
+        try c.encode(deletedCustomReminderIDs.sorted(), forKey: .deletedCustomReminderIDs)
+        try c.encode(reviewedItemKeys.sorted(), forKey: .reviewedItemKeys)
+        try c.encode(deletedEntryFingerprints.sorted(), forKey: .deletedEntryFingerprints)
+        try c.encode(deletedEntryFingerprintCounts, forKey: .deletedEntryFingerprintCounts)
+        try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
     }
 
     /// Freezes any legacy debt overrides lacking a per-debt date onto the prior `updatedAt` day
@@ -289,6 +327,8 @@ public struct LocalModifications: Codable, Sendable, Equatable {
             && importedEntries.isEmpty
             && categoryOverrides.isEmpty
             && billCheckoffs.isEmpty
+            && balanceChecks.isEmpty
+            && bankMovements.isEmpty
             && dismissedAlertIDs.isEmpty
             && targetOverrides.isEmpty
             && debtBalanceOverrides.isEmpty

@@ -41,13 +41,15 @@ final class AppModel: ObservableObject {
         notificationPreferences = prefs
         data = latest
         refreshConnectionStates()
-        try? await SyncEngine.shared.publishCurrentWidget()
         if let latest {
+            FinanceData.publishWidget(latest.widgetSnapshot)
             await BillReminderScheduler.sync(
                 timeline: latest.timeline,
                 preferences: prefs,
                 privacyMasked: SharedStore.privacyMasked
             )
+        } else {
+            try? SyncEngine.shared.publishCurrentWidget()
         }
     }
 
@@ -89,6 +91,7 @@ final class AppModel: ObservableObject {
         if moneyForwardState.officeCode == nil, moneyForwardState.availableOffices.count > 1 {
             return "Choose an office"
         }
+        if moneyForwardState.lastErrorMessage != nil { return "Check the last bank refresh" }
         if let last = moneyForwardState.lastSyncAt {
             return "Connected · updated \(SyncStorage.formatCheckTime(last))"
         }
@@ -338,9 +341,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func markReviewed(keys: [String]) async {
+    func markReviewed(keys: [String], dismissing alertID: String? = nil) async throws {
         guard !keys.isEmpty else { return }
-        try? await persistModificationsAndPush { mods in
+        try await persistModificationsAndPush { mods in
+            if let alertID { mods.dismissedAlertIDs.insert(alertID) }
             for k in keys {
                 mods.reviewedItemKeys.insert(k)
             }
@@ -376,17 +380,42 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func toggleBillCheckoff(for entry: TimelineEntry) async {
+    func recordPayment(_ entry: TimelineEntry, source: String?, amount: Int) async throws {
         let key = BillCheckoff.key(for: entry)
-        let legacyKey = BillCheckoff.legacyKey(for: entry)
-        let matchingKeys: Set<String> = [key, legacyKey]
-        try? await persistModificationsAndPush { mods in
-            if mods.billCheckoffs.contains(where: { matchingKeys.contains($0.key) }) {
-                mods.billCheckoffs.removeAll { matchingKeys.contains($0.key) }
-            } else {
-                mods.billCheckoffs.append(BillCheckoff(key: key))
+        let legacy = BillCheckoff.legacyKey(for: entry)
+        try await persistModificationsAndPush { mods in
+            mods.billCheckoffs.removeAll { $0.key == key || $0.key == legacy }
+            mods.billCheckoffs.append(BillCheckoff(key: key, source: source, paidAmount: amount))
+        }
+    }
+
+    func undoPayment(_ entry: TimelineEntry) async throws {
+        let keys = [BillCheckoff.key(for: entry), BillCheckoff.legacyKey(for: entry)]
+        try await persistModificationsAndPush { mods in
+            mods.billCheckoffs.removeAll { keys.contains($0.key) }
+        }
+    }
+
+    func checkBalance(source: String, amount: Int?) async throws {
+        let now = Date()
+        let bank = moneyForwardState
+        let rowIDs = bank.transactions.filter {
+            $0.date == JST.day(now) && $0.mappedSource(using: bank.accountMapping) == source
+        }.map(\.id)
+        try await persistModificationsAndPush { mods in
+            mods.balanceChecks[source] = amount.map {
+                BalanceCheck(balance: $0, observedAt: JST.timestamp(now), seenBankIDs: rowIDs)
             }
         }
+    }
+
+    func recordTransfer(source: String, amount: Int, note: String) async throws {
+        let transfer = BankMovement(source: source, amount: amount, recordedAt: JST.timestamp(Date()), note: note)
+        try await persistModificationsAndPush { $0.bankMovements.append(transfer) }
+    }
+
+    func undoTransfer(_ id: UUID) async throws {
+        try await persistModificationsAndPush { $0.bankMovements.removeAll { $0.id == id } }
     }
 
     func dismissAlert(id: String) async {

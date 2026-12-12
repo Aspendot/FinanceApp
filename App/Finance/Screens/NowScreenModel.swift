@@ -22,6 +22,12 @@ struct NowScreenModel: Sendable {
         let isToday: Bool
         let hasPayday: Bool
         let isNextPayday: Bool
+        var canCollapse: Bool {
+            isPast && !isToday && entries.allSatisfy { row in
+                let item = row.value
+                return item.event == true || (item.done == true && item.phoneChecked != true && item.noticePending != true)
+            }
+        }
     }
 
     let alerts: [FinanceAlert]

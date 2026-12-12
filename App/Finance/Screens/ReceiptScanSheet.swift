@@ -36,7 +36,7 @@ struct ReceiptScanSheet: View {
     private var selectedDrafts: [ReceiptDraft] {
         drafts.filter {
             $0.isSelected
-                && $0.amount != 0
+                && $0.amount != 0 && $0.amount.magnitude < 100_000_000_000
                 && JST.dayNumber($0.date) != nil
                 && !$0.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -139,7 +139,7 @@ struct ReceiptScanSheet: View {
                         saveSelected()
                     }
                     .fontWeight(.semibold)
-                    .disabled(saving || selectedDrafts.isEmpty)
+                    .disabled(saving || selectedDrafts.isEmpty || selectedDrafts.count != drafts.filter(\.isSelected).count)
                 }
             }
             .onDisappear {
@@ -306,6 +306,7 @@ struct ReceiptScanSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.muted)
                         TextField("0", value: draft.amount, format: .number)
+                            .accessibilityLabel("Amount in yen")
                             .keyboardType(.numberPad)
                             .font(.headline.weight(.bold))
                             .monospacedDigit()

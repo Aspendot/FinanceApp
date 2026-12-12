@@ -136,7 +136,8 @@ public struct SubscriptionHistory: Sendable, Equatable {
             return false
         }
 
-        let tokens = searchTokens(for: entry.name)
+        let aliases = (entry.billingAliases ?? []).map { TextFold.key($0) }.filter { $0.count >= 3 }
+        let tokens = searchTokens(for: entry.name) + aliases
         guard !tokens.isEmpty else { return false }
 
         let foldedMerchant = TextFold.key(item.merchant)
@@ -207,7 +208,7 @@ public struct SubscriptionHistory: Sendable, Equatable {
         return true
     }
 
-    /// Extracts specific vendor tokens (including parenthetical billing names and standard JP descriptor aliases).
+    /// Extracts specific vendor tokens (including parenthetical billing names).
     static func searchTokens(for name: String) -> [String] {
         let stopWords: Set<String> = [
             "plan", "plus", "pro", "card", "mobile", "home", "internet", "free", "pass", "with",
@@ -240,23 +241,6 @@ public struct SubscriptionHistory: Sendable, Equatable {
             if token.count >= 3, !stopWords.contains(token), !token.allSatisfy(\.isNumber) {
                 out.append(token)
             }
-        }
-
-        // Standard global / Japanese payment-network descriptor aliases (no personal data).
-        let aliases: [(needle: String, expansions: [String])] = [
-            ("amazonprime", ["amazonp", "primeme", "アマゾンプライム"]),
-            ("aws", ["amazonw", "amazonweb", "aws"]),
-            ("rakutenmobile", ["ラクテンモバイル", "楽天モバイル"]),
-            ("googleai", ["googleg", "googlep", "googleone"]),
-            ("youtube", ["googlep", "googleg", "youtube"]),
-            ("chatgpt", ["chatgpt"]),
-            ("icloud", ["icloud"]),
-            ("netflix", ["ネツトフリツクス"]),
-            ("spotify", ["スポテイフアイ"]),
-        ]
-        let lowerFolded = foldedFull
-        for (needle, expansions) in aliases where lowerFolded.contains(needle) || out.contains(needle) {
-            out.append(contentsOf: expansions)
         }
 
         // Fallback if everything was filtered as stopwords (e.g., short single-word service).

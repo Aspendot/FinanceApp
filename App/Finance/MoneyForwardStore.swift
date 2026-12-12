@@ -95,7 +95,9 @@ enum MoneyForwardStore {
                 guard let cutoff, tx.date < cutoff else { return true }
                 guard let bundle, let source = tx.mappedSource(using: mapping) else { return false }
                 if let oldest = oldestCrossSourceNotice[source], tx.date >= oldest { return true }
-                return tx.date > (bundle.coverage[source]?.end ?? bundle.asOf)
+                let asOf = bundle.accountBalances?.first { $0.source == source }?.asOf
+                let cutoff = bundle.coverage[source]?.end ?? bundle.asOf
+                return tx.date >= min(asOf ?? cutoff, cutoff)
             }
             .sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }

@@ -6,6 +6,8 @@ enum PaymentStatusFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
     case pending = "Pending"
     case manual = "Manual"
+    case confirmed = "Confirmed"
+    case refunds = "Refunds and credits"
     case uncategorized = "Uncategorized"
 
     var id: String { rawValue }
@@ -172,8 +174,7 @@ struct PaymentsScreenModel: Sendable {
         let incomeGroup = data.bundle.layerConfig.resolvedIncomeGroup ?? "Income"
         let scopeRows = scope.scopeRows
 
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let foldedQuery = TextFold.key(trimmedQuery)
+        let search = PaymentSearch(query)
         let bundleLayers = data.bundle.layers
 
         let filtered = scopeRows.filter { row in
@@ -205,6 +206,10 @@ struct PaymentsScreenModel: Sendable {
                 guard item.isPending else { return false }
             case .manual:
                 guard data.isLocalItem(item) else { return false }
+            case .confirmed:
+                guard !item.isPending && item.isManual != true && !data.isLocalItem(item) else { return false }
+            case .refunds:
+                guard item.amount < 0 && item.group != incomeGroup else { return false }
             case .uncategorized:
                 guard item.category.caseInsensitiveCompare("Uncategorized") == .orderedSame else { return false }
             }
@@ -215,22 +220,7 @@ struct PaymentsScreenModel: Sendable {
             if let source, !source.isEmpty, item.source != source {
                 return false
             }
-            if !trimmedQuery.isEmpty {
-                if item.merchant.localizedCaseInsensitiveContains(trimmedQuery)
-                    || item.category.localizedCaseInsensitiveContains(trimmedQuery)
-                    || item.source.localizedCaseInsensitiveContains(trimmedQuery)
-                {
-                    return true
-                }
-                if !foldedQuery.isEmpty,
-                   let folded = data.foldedSearchByRowID[row.id],
-                   folded.contains(foldedQuery)
-                {
-                    return true
-                }
-                return false
-            }
-            return true
+            return search.matches(haystack: data.foldedSearchByRowID[row.id] ?? "", amount: item.amount)
         }
 
         self.totalRows = filtered.count

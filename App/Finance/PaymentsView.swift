@@ -148,12 +148,15 @@ struct PaymentsView: View {
                     .background(Theme.page)
                 }
             }
-            .searchable(text: $localQuery, prompt: "Merchant, category or card")
+            .searchable(text: $localQuery, prompt: "Shop, date, ¥ amount or > amount")
+            .onChange(of: privacyMasked) { _, hidden in
+                if hidden { localQuery = "" }
+            }
             .navigationTitle("Payments")
             .sensoryFeedback(.selection, trigger: session.periodMode)
             .onChange(of: session.paymentsRouteRevision, initial: true) { _, _ in
                 // Sync programmatic drill-downs and reset local kind/status filters so valid routes never open empty.
-                localQuery = session.paymentsQuery
+                localQuery = privacyMasked ? "" : session.paymentsQuery
                 if session.paymentsRouteRevision > 0 {
                     typeFilter = .payments
                     statusFilter = .all
@@ -200,12 +203,16 @@ struct PaymentsView: View {
                 await model.syncGmail()
             }
             .sheet(item: $inspectedPayment) { inspected in
-                if let data = session.resolvedData(from: model) {
+                if privacyMasked {
+                    PrivacyNotice()
+                } else if let data = session.resolvedData(from: model) {
                     PaymentDetailSheet(item: inspected.item, data: data)
                 }
             }
             .sheet(item: $quickRecategorizePayment) { inspected in
-                if let data = session.resolvedData(from: model) {
+                if privacyMasked {
+                    PrivacyNotice()
+                } else if let data = session.resolvedData(from: model) {
                     QuickCategoryPickerSheet(item: inspected.item, data: data)
                 }
             }
@@ -658,7 +665,7 @@ struct PaymentsView: View {
         }()
 
         let displayAmount = typeFilter == .income ? screen.incomeTotal : screen.countedSpending
-        let amountColor = typeFilter == .income ? Theme.good : Theme.ink
+        let amountColor = !privacyMasked && typeFilter == .income ? Theme.good : Theme.ink
 
         let countLine: String = {
             if typeFilter == .income {
@@ -715,7 +722,7 @@ struct PaymentsView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
 
-                if !layerSlices.isEmpty {
+                if !privacyMasked && !layerSlices.isEmpty {
                     let total = max(1, layerSlices.reduce(0) { $0 + $1.sum })
                     GeometryReader { geo in
                         let gap: CGFloat = layerSlices.count > 1 ? 2.5 : 0
@@ -849,7 +856,7 @@ private struct QuickCategoryPickerSheet: View {
                     HStack(spacing: 10) {
                         CategoryBadge(category: item.category, size: 34)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(MaskedMoney.redactText(item.merchant, masked: privacyMasked))
+                            Text(privacyMasked ? "Payment" : item.merchant)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
@@ -934,9 +941,9 @@ struct PaymentRow: View {
     var showDateInSubtitle: Bool = false
 
     var body: some View {
-        let safeMerchant = MaskedMoney.redactText(item.merchant, masked: privacyMasked)
+        let safeMerchant = privacyMasked ? "Payment" : item.merchant
         let amountText = MaskedMoney.payment(item.amount, masked: privacyMasked)
-        let amountColor = item.amount < 0 ? Theme.good : Theme.ink
+        let amountColor = !privacyMasked && item.amount < 0 ? Theme.good : Theme.ink
         let subtitle = showDateInSubtitle
             ? "\(DayText.short(item.date)) · \(item.category) · \(item.source)"
             : "\(item.category) · \(item.source)"
@@ -977,7 +984,7 @@ struct PaymentRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(alignment: .center, spacing: 12) {
-                    CategoryBadge(category: item.amount < 0 ? "Salary" : item.category, size: 36)
+                    CategoryBadge(category: item.category, size: 36)
 
                     VStack(alignment: .leading, spacing: 3.5) {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1019,7 +1026,7 @@ struct PaymentRow: View {
 
     private var accessibilityText: String {
         var parts = [
-            MaskedMoney.redactText(item.merchant, masked: privacyMasked),
+            privacyMasked ? "Payment" : item.merchant,
             privacyMasked ? "Hidden amount" : FinanceFormat.paymentAccessibility(item.amount),
             DayText.short(item.date),
             item.category,

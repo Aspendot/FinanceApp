@@ -541,11 +541,11 @@ struct V06FeaturesTests {
         // Sub Bank: 5,000 - 500 (pending debit) = 4,500
         // Total estimated bank cash = 230,000
         #expect(live.confirmedBankCash == 235_000)
-        #expect(live.estimatedBankCash == 230_000)
+        #expect(live.estimatedBankCash == 220_000)
         #expect(live.pendingDebitOutflow == 2_000)
         #expect(live.remainingBillsSum == 80_000)
         #expect(live.phoneCheckedBillsSum == 10_000)
-        // Cash left = 230,000 - 80,000 (unpaid Rent) - 10,000 (phone-checked Electric) = 140,000
+        // Cash now includes Electric. Only the remaining bill reduces the forecast.
         #expect(live.cashLeftUntilPayday == 140_000)
 
         // CashFlowForecast starts from real bank cash minus phone-only checkoffs (230,000 - 10,000 = 220,000).
@@ -773,15 +773,15 @@ struct V06FeaturesTests {
         #expect(payday.outs.map(\.item) == ["Deferred Card bill"])
 
         let items = [
-            BudgetItem(date: "2026-04-01", source: "Sample Card", merchant: "Google", amount: 490, group: "Subscriptions", category: "Other subs", layer: "Subscriptions"),
-            BudgetItem(date: "2026-04-10", source: "Sample Debit", merchant: "GOOGLE PLAY", amount: 4_000, group: "Subscriptions", category: "AI subs", layer: "Subscriptions"),
+            BudgetItem(date: "2026-04-01", source: "Sample Card", merchant: "Sample", amount: 500, group: "Subscriptions", category: "Other subs", layer: "Subscriptions"),
+            BudgetItem(date: "2026-04-10", source: "Sample Debit", merchant: "SAMPLE MEDIA", amount: 4_000, group: "Subscriptions", category: "AI subs", layer: "Subscriptions"),
         ]
         let bundle = DataBundle(
             generatedAt: "2026-04-14T10:00:00+09:00",
             asOf: "2026-04-14",
             items: items,
             timeline: timeline,
-            subs: [SubscriptionEntry(name: "Google (Sample Card)", monthly: 490, via: "Sample Card", status: "Check")],
+            subs: [SubscriptionEntry(name: "Sample (Sample Card)", monthly: 500, via: "Sample Card", status: "Check")],
             layers: Self.sampleLayers,
             layerConfig: Self.sampleConfig
         )
@@ -795,7 +795,7 @@ struct V06FeaturesTests {
             layers: Self.sampleLayers
         )
         #expect(hist.matchedItems.count == 1)
-        #expect(hist.matchedItems[0].amount == 490)
+        #expect(hist.matchedItems[0].amount == 500)
 
         let alerts = SpendingInsights.detectAlerts(
             bundle: bundle,
@@ -1110,7 +1110,7 @@ struct V06FeaturesTests {
             consumedBankRows: consumed
         ))
         // Bank cash = 100,000 - 5,000 = 95,000; BOTH elec (10,500) AND unrelatedHold (5,000) stay held!
-        #expect(live.estimatedBankCash == 95_000)
+        #expect(live.estimatedBankCash == 79_500)
         #expect(live.phoneCheckedBillsSum == 15_500)
         #expect(live.cashLeftUntilPayday == 79_500)
 
@@ -1324,7 +1324,7 @@ struct V06FeaturesTests {
         #expect(forecast.baselineDailyBurn > 0)
 
         // 4. FinanceQueryEngine: "this month" resolves JST todayMonth even if no rows exist yet,
-        //    sourceAnswer passes exact `source:` filter, and upcomingBillsAnswer includes phoneChecked holds.
+        //    sourceAnswer passes exact `source:` filter, and upcomingBillsAnswer skips phone payments.
         let qBundle = DataBundle(
             generatedAt: "2026-05-01T09:00:00+09:00",
             asOf: "2026-04-30",
@@ -1350,7 +1350,7 @@ struct V06FeaturesTests {
         let thisMonthAns = FinanceQueryEngine.answer("Where did my money go this month?", context: qCtx)
         #expect(thisMonthAns.subtitle.contains("May 2026"))
         let billsAns = FinanceQueryEngine.answer("What bills are still unpaid?", context: qCtx)
-        #expect(billsAns.headline == "¥9,000")
+        #expect(billsAns.headline == "¥0")
         let srcAns = FinanceQueryEngine.answer("How much did I spend on PayWallet last month?", context: qCtx)
         #expect(srcAns.action == .openPayments(month: "2026-04", category: nil, query: nil, source: "PayWallet"))
 

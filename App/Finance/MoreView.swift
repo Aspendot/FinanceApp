@@ -30,6 +30,7 @@ struct MoreView: View {
         if total > 0 { parts.append("\(total) local") }
         if !mods.categoryOverrides.isEmpty { parts.append("\(mods.categoryOverrides.count) rules") }
         let edits = mods.targetOverrides.count + mods.debtBalanceOverrides.count + mods.customReminders.count
+            + mods.billCheckoffs.count + mods.balanceChecks.count + mods.bankMovements.count
         if edits > 0 { parts.append("\(edits) edits") }
         return parts.isEmpty ? "PayPay CSV, overrides, backup" : parts.joined(separator: " · ")
     }
@@ -59,6 +60,13 @@ struct MoreView: View {
         NavigationStack(path: $session.morePath) {
             List {
                 ConnectionsSection(footerText: dataSummaryLine)
+
+                Section {
+                    Toggle("Privacy Mode", isOn: $session.privacyMasked)
+                } footer: {
+                    Text("Hide amounts, notes and charts across Finance, widgets and alerts.")
+                }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     NavigationLink(value: MoreDestination.receiptScanner) {
@@ -150,6 +158,8 @@ struct MoreView: View {
             .navigationTitle("More")
             .navigationDestination(for: MoreDestination.self) { destination in
                 switch destination {
+                case .localData where session.privacyMasked, .diagnostics where session.privacyMasked:
+                    PrivacyNotice()
                 case .gmail:
                     GmailSettingsView()
                 case .moneyForward:

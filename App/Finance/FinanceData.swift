@@ -55,6 +55,8 @@ struct FinanceData: Sendable {
     /// Pre-folded search haystacks aligned 1-to-1 with `allRowsSorted` so typing in search does zero `TextFold.key` work.
     let foldedSearchByRowID: [NumberedRow<BudgetItem>.ID: String]
     let subscriptionSummary: SubscriptionSummary
+    let possibleRenewals: [RecurringCandidate]
+    let ambiguousMatches: Int
     /// Bundle plan rows with phone target overrides applied.
     let effectivePlan: [PlanEntry]
     /// Bundle debts with phone balance overrides applied.
@@ -107,27 +109,18 @@ struct FinanceData: Sendable {
         self.bundle = bundle
         self.notices = notices
         let config = bundle.layerConfig
-        let layered = BankLayering.build(
-            bundle: bundle,
-            bankTransactions: bankTransactions,
-            accountMapping: accountMapping,
-            notices: notices,
-            categorizer: Categorizer(rules: bundle.rules),
-            config: config
+        let projection = FinanceProjection(
+            bundle: bundle, notices: notices, bankTransactions: bankTransactions,
+            accountMapping: accountMapping, localModifications: localModifications, today: today
         )
+        let layered = projection.layered
         unmatched = layered.unmatched
+        ambiguousMatches = layered.ambiguous.count
         pendingCount = layered.pendingItems.count
         confirmedBankCount = layered.bankItems.count
         effectiveCoverage = layered.effectiveCoverage
 
-        let baseItems = bundle.items + layered.bankItems + layered.pendingItems
-        let applied = LocalDataApplier.apply(
-            baseItems: baseItems,
-            modifications: localModifications,
-            config: config,
-            layers: bundle.layers,
-            appliedBundleDeletions: bundle.appliedPhoneDeletions ?? [:]
-        )
+        let applied = projection.applied
         let items = applied.allItems
         self.allItems = items
         self.localItemKeys = applied.localItemKeys
@@ -161,145 +154,11 @@ struct FinanceData: Sendable {
         }
         self.noticeByFingerprint = noticeMap
 
-        let bankReconcileResult = TimelineReconciler.reconcileWithMetadata(
-            timeline: bundle.timeline,
-            bankRows: layered.bankRows
-        )
-        let consumedBankRows = bankReconcileResult.usedRowIndices.sorted().map { layered.bankRows[$0] }
-        let noticeReconciled = TimelineReconciler.reconcilePendingNotices(
-            timeline: bankReconcileResult.timeline,
-            pendingItems: layered.pendingItems,
-            accountBalances: bundle.accountBalances ?? [],
-            sourceLabels: bundle.sourceLabels
-        )
-        let withReminders = LocalDataApplier.mergeCustomReminders(
-            timeline: noticeReconciled,
-            reminders: localModifications.customReminders,
-            deletedIDs: localModifications.deletedCustomReminderIDs
-        )
-        let checked = LocalDataApplier.applyBillCheckoffs(
-            timeline: withReminders,
-            checkoffs: localModifications.billCheckoffs
-        )
-        self.phoneCheckedBillKeys = checked.phoneCheckedKeys
-
-        // Only treat a payday as the start of the active cycle if it has already been received (`done == true`)
-        // or its scheduled date is strictly in the past (never today's unreceived salary).
-        let start = checked.timeline
-            .filter { $0.payday == true && ($0.done == true || $0.date < today) }
-            .map(\.date)
-            .max()
+        self.phoneCheckedBillKeys = projection.phoneCheckedKeys
+        let start = projection.lastPayday
         self.lastPayday = start
-
-        let upcoming = PaydayView.compute(timeline: checked.timeline, today: today)
-        let (resolvedTimeline, activePayday): ([FinanceCore.TimelineEntry], PaydayView?) = {
-            if let upcoming, upcoming.daysToPayday >= 0 {
-                return (checked.timeline, upcoming)
-            }
-            // Payday rollover fallback when the bundle's `next` payday has already passed before a new PC
-            // export arrives: promote an existing future payday entry first (avoiding duplicates), otherwise
-            // synthesize one a month out, and drop the finished prior cycle's settled rows/inflows.
-            let expiredNextDate = upcoming?.next.date
-            let cycleFloor = start ?? expiredNextDate
-
-            func filterForRolledCycle(_ entries: [FinanceCore.TimelineEntry]) -> [FinanceCore.TimelineEntry] {
-                guard let floor = cycleFloor else { return entries }
-                return entries.filter { entry in
-                    entry.date >= floor
-                        || (entry.amount > 0 && entry.event != true && entry.borrowed != true && entry.cardBilled != true
-                            && (entry.done != true || (entry.phoneChecked == true && entry.match != nil)))
-                }
-            }
-
-            if let existingFutureIdx = checked.timeline.indices
-                .filter({ checked.timeline[$0].payday == true && checked.timeline[$0].date >= today && checked.timeline[$0].done != true })
-                .min(by: { (checked.timeline[$0].date, $0) < (checked.timeline[$1].date, $1) })
-            {
-                let promoted = checked.timeline.enumerated().map { idx, entry -> FinanceCore.TimelineEntry in
-                    var copy = entry
-                    copy.next = (idx == existingFutureIdx) ? true : nil
-                    return copy
-                }
-                let rolled = filterForRolledCycle(promoted)
-                return (rolled, PaydayView.compute(timeline: rolled, today: today))
-            }
-
-            let anchorEntry = checked.timeline
-                .filter { $0.payday == true && ($0.done == true || $0.date < today) }
-                .max { $0.date < $1.date }
-                ?? upcoming?.next
-            let anchor = start ?? upcoming?.next.date
-            guard let anchor else {
-                return (checked.timeline, nil)
-            }
-            // Recover nominal payday day-of-month (before weekend/holiday rolling) so a stale bundle
-            // anchored on an adjusted payday (e.g. Apr 3 for nominal day 5) synthesizes Jun 5, not Jun 3.
-            let nominalPayDay: Int? = anchorEntry?.nominalDay
-                ?? checked.timeline
-                    .filter { $0.payday == true }
-                    .compactMap { $0.nominalDay ?? $0.date.split(separator: "-").last.flatMap { Int($0) } }
-                    .max()
-            let anchorParts = anchor.split(separator: "-").compactMap { Int($0) }
-            let baseAnchor: String = {
-                guard anchorParts.count == 3, let nom = nominalPayDay, (1...31).contains(nom) else { return anchor }
-                return String(format: "%04d-%02d-%02d", anchorParts[0], anchorParts[1], min(nom, 28))
-            }()
-            // Advance across as many months as needed so even a bundle more than a month old keeps a valid
-            // next payday and stays aligned with Coming up (respecting business-day rolling when enabled).
-            let shouldRollPayday = anchorEntry?.rollBusinessDay ?? true
-            var synthesizedDate: String?
-            for shift in 1...24 {
-                if let nom = nominalPayDay, anchorParts.count == 3, (1...31).contains(nom) {
-                    let totalMonths = anchorParts[0] * 12 + (anchorParts[1] - 1) + shift
-                    let y = totalMonths / 12
-                    let m = (totalMonths % 12) + 1
-                    let maxDay: Int = {
-                        switch m {
-                        case 1, 3, 5, 7, 8, 10, 12: return 31
-                        case 4, 6, 9, 11: return 30
-                        case 2: return ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)) ? 29 : 28
-                        default: return 28
-                        }
-                    }()
-                    let rawCandidate = String(format: "%04d-%02d-%02d", y, m, min(nom, maxDay))
-                    let candidate = shouldRollPayday
-                        ? CashFlowForecast.adjustBankBusinessDay(rawCandidate, moveEarlier: true)
-                        : rawCandidate
-                    if candidate >= today {
-                        synthesizedDate = candidate
-                        break
-                    }
-                } else if let rawCandidate = PayCycleBuilder.shiftMonth(baseAnchor, by: shift) {
-                    let candidate = shouldRollPayday
-                        ? CashFlowForecast.adjustBankBusinessDay(rawCandidate, moveEarlier: true)
-                        : rawCandidate
-                    if candidate >= today {
-                        synthesizedDate = candidate
-                        break
-                    }
-                }
-            }
-            guard let synthesizedDate else {
-                return (checked.timeline, nil)
-            }
-            let syntheticNext = FinanceCore.TimelineEntry(
-                date: synthesizedDate,
-                item: "Next payday",
-                amount: 0,
-                note: "Waiting for updated schedule",
-                payday: true,
-                next: true,
-                estimate: true,
-                recurring: true,
-                nominalDay: nominalPayDay
-            )
-            let extended = filterForRolledCycle(checked.timeline.map { entry -> FinanceCore.TimelineEntry in
-                var copy = entry
-                copy.next = nil
-                return copy
-            }) + [syntheticNext]
-            return (extended, PaydayView.compute(timeline: extended, today: today))
-        }()
+        let resolvedTimeline = projection.timeline
+        let activePayday = projection.payday
         self.timeline = resolvedTimeline
         self.payday = activePayday
         self.comingUp = ComingUp.groups(timeline: resolvedTimeline, today: today)
@@ -316,49 +175,8 @@ struct FinanceData: Sendable {
             )
         }
 
-        let resolvedDebts = LocalDataApplier.applyDebtOverrides(
-            debts: bundle.debts,
-            overrides: localModifications.debtBalanceOverrides
-        )
-        // Synchronize standing CreditRooms with phone debt balance overrides using each debt's recorded
-        // override date (`debtBalanceOverrideDates`) so later purchases draw down room live instead of
-        // freezing `asOf` at `today`.
-        let fallbackOverrideDay = localModifications.updatedAt.map { JST.day($0) }
-        let effectiveCreditRooms: [CreditRoom] = (bundle.creditRooms ?? []).map { room in
-            let roomKey = room.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !roomKey.isEmpty,
-                  let matchedDebt = resolvedDebts.first(where: { debt in
-                      localModifications.debtBalanceOverrides[debt.name] != nil
-                          && debt.name.lowercased().contains(roomKey)
-                  })
-            else { return room }
-            var copy = room
-            if let limit = room.limit ?? matchedDebt.limit {
-                copy.limit = limit
-                copy.available = max(0, limit - matchedDebt.balance)
-            }
-            copy.asOf = localModifications.debtBalanceOverrideDates[matchedDebt.name]
-                ?? fallbackOverrideDay
-                ?? room.asOf
-                ?? today
-            copy.asOfTimestamp = localModifications.debtBalanceOverrideTimestamps[matchedDebt.name]
-            copy.asOfRowAmounts = nil
-            return copy
-        }
-
-        self.liveCash = LiveCashSummary.compute(
-            accountBalances: bundle.accountBalances ?? [],
-            creditRooms: effectiveCreditRooms,
-            sourceLabels: bundle.sourceLabels,
-            bankRows: layered.allBankRows,
-            pendingItems: layered.pendingItems,
-            payday: activePayday,
-            phoneCheckedBillKeys: checked.phoneCheckedKeys,
-            lastPayday: start,
-            consumedBankRows: consumedBankRows,
-            notices: notices,
-            today: today
-        )
+        let resolvedDebts = projection.debts
+        self.liveCash = projection.cash
         self.pendingSincePayday = start.map { day in
             layered.pendingItems.filter {
                 $0.date >= day && config.resolvedLayer(for: $0, layers: bundle.layers) != nil
@@ -376,7 +194,7 @@ struct FinanceData: Sendable {
         searchMap.reserveCapacity(numberedAll.count)
         for row in numberedAll {
             let item = row.value
-            searchMap[row.id] = TextFold.key(item.merchant + " " + item.category + " " + item.source)
+            searchMap[row.id] = TextFold.key([item.merchant, item.category, item.source, item.group, item.date].joined(separator: " "))
         }
         self.foldedSearchByRowID = searchMap
 
@@ -396,13 +214,16 @@ struct FinanceData: Sendable {
             layers: bundle.layers
         )
 
-        let currentMonth = sortedMonths.last ?? String(today.prefix(7))
+        let currentMonth = String(today.prefix(7))
         let asOfMonth = String(bundle.asOf.prefix(7))
         let latestPartial = max(asOfMonth, String(today.prefix(7)))
         let inProgressMonth: String? = (currentMonth >= latestPartial) ? currentMonth : nil
 
         let subs = SubscriptionSummary.compute(from: bundle.subs)
         self.subscriptionSummary = subs
+        self.possibleRenewals = RecurringCandidate.find(
+            items: items, known: bundle.subs, today: today, config: config, layers: bundle.layers
+        )
 
         // Recent 3 completed months average per category for newly added phone targets.
         let completedRecentMonths = Array(sortedMonths.filter { $0 != inProgressMonth }.suffix(3))
@@ -536,6 +357,7 @@ struct FinanceData: Sendable {
     }
 
     func widgetSnapshot(privacyMasked: Bool) -> WidgetSnapshot {
+        if privacyMasked { return WidgetSnapshot.placeholder.protected(masked: true) }
         guard let p = payday else {
             return WidgetSnapshot(title: "Finance", value: "–", detail: "No upcoming payday in the data file", updatedAt: Date(), isPrivacyMasked: privacyMasked)
         }
@@ -602,13 +424,14 @@ struct FinanceData: Sendable {
             ?? p.left
         let heroBills = liveCash?.unsettledBillsSum ?? p.outSum
         let heroBorrowed = liveCash?.openBorrowedSum ?? p.borrowedSum
-        let detailPrefix = liveCash != nil ? "bank cash after bills" : "est. after bills"
+        let detailPrefix = liveCash?.oldestStatement.map { "Est. · statements to " + DayText.short($0) }
+            ?? "Est. after bills"
 
         let dayWord = p.daysToPayday == 1 ? "day" : "days"
         return WidgetSnapshot(
             title: "Until payday · \(p.daysToPayday) \(dayWord)",
             value: privacyMasked ? "¥•••,•••" : Money.yen(heroLeft),
-            detail: detailPrefix + spent,
+            detail: liveCash == nil ? detailPrefix + spent : detailPrefix,
             updatedAt: Date(),
             compactValue: privacyMasked ? "¥•••" : FinanceFormat.compactYen(heroLeft),
             daysToPayday: p.daysToPayday,

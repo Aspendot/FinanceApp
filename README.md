@@ -2,7 +2,9 @@
 
 A personal finance app for iPhone, written in native Swift.
 
-`FinanceCore` is a Swift package. It reads bank, card and app notice emails, turns them into transactions, and matches them against statements. It builds and tests on Windows, Linux and macOS. The iPhone app will reuse it.
+The iPhone app and the local command line share `FinanceCore`. It matches payment notices to statements and estimates cash from dated balances, later activity and unpaid bills. The Swift package builds and tests on Windows, Linux and macOS.
+
+See [how cash and reconciliation work](docs/cash-and-reconciliation.md) for the data model, offline edits and privacy boundaries.
 
 ## Privacy
 

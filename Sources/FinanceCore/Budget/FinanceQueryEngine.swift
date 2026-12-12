@@ -95,6 +95,7 @@ public enum FinanceQueryEngine {
             "What bills are still unpaid?",
             "Where did my money go this month?",
         ]
+        if context.liveCash != nil { prompts.insert("How much cash do I have now?", at: 0) }
         if !context.planSummary.isEmpty {
             prompts.append("How am I doing on my cut targets?")
         }
@@ -125,6 +126,25 @@ public enum FinanceQueryEngine {
         let isAllTime = lower.contains("all time") || lower.contains("all-time") || containsWord("ever", in: lower)
             || containsWord("overall", in: lower) || lower.contains("all months")
         let targetMonth: String? = isAllTime ? nil : (resolvedMonths.first ?? nil)
+
+        let asksCashNow = lower.contains("cash now") || lower.contains("cash do i have now")
+            || lower.contains("bank balance") || lower.contains("cash right now")
+        if asksCashNow, let live = context.liveCash {
+            var rows = live.accounts.map { account in
+                QueryAnswerRow(
+                    label: account.label, value: formatYen(account.estimatedBalance),
+                    detail: account.balanceCheck.map { "Checked " + $0.day } ?? "Statement through " + account.asOf
+                )
+            }
+            if live.unassignedPayments > 0 {
+                rows.append(QueryAnswerRow(label: "Unassigned payments", value: signedYen(-live.unassignedPayments)))
+            }
+            let note = live.needsReview
+                ? "Some activity may overlap. Check individual balances in Now."
+                : "Includes recent debit notices and phone payments. Transfers can arrive late."
+            return QueryAnswer(headline: formatYen(live.estimatedBankCash), subtitle: "Estimated cash now",
+                               rows: rows, note: note, actionTitle: "Open Now", action: .openNow)
+        }
 
         // 1. Compare two months.
         if (containsWord("compare", in: lower) || lower.contains(" vs ") || containsWord("versus", in: lower)),
@@ -276,7 +296,7 @@ public enum FinanceQueryEngine {
             rows.append(QueryAnswerRow(
                 label: "Marked paid on phone",
                 value: formatYen(live.phoneCheckedBillsSum),
-                detail: "Awaiting bank debit"
+                detail: "Already deducted from cash now"
             ))
         }
         if live.remainingInflowsSum > 0 {
@@ -341,24 +361,16 @@ public enum FinanceQueryEngine {
 
     private static func upcomingBillsAnswer(context: Context) -> QueryAnswer {
         let clearedByBank = context.liveCash?.postBalanceMatchedKeys ?? []
-        let latestPayday = latestPaydayDate(in: context.timeline, today: context.today)
         let unsettled = context.timeline.filter { entry in
-            let isActivePhoneHold = entry.done == true
-                && entry.phoneChecked == true
-                && LiveCashSummary.isPhoneCheckedHoldActive(for: entry, lastPayday: latestPayday, today: context.today)
-            let isUnsettled = entry.done != true || isActivePhoneHold
-            guard isUnsettled, entry.event != true, entry.borrowed != true, entry.cardBilled != true, entry.amount > 0 else {
-                return false
-            }
+            guard entry.done != true, entry.event != true, entry.borrowed != true,
+                  entry.cardBilled != true, entry.amount > 0 else { return false }
             if BillCheckoff.matches(entry, in: clearedByBank) { return false }
             return context.payday.map { entry.date < $0.next.date } ?? true
         }
         let total = unsettled.reduce(0) { $0 + $1.amount }
         let rows = unsettled.prefix(12).map { entry -> QueryAnswerRow in
             var detailParts = [entry.date]
-            if entry.phoneChecked == true {
-                detailParts.append("marked paid on phone")
-            } else if entry.estimate == true {
+            if entry.estimate == true {
                 detailParts.append("estimate")
             }
             return QueryAnswerRow(
@@ -370,7 +382,7 @@ public enum FinanceQueryEngine {
         return QueryAnswer(
             headline: formatYen(total),
             subtitle: unsettled.isEmpty
-                ? "All scheduled bills before payday are confirmed paid."
+                ? "No open bills before payday."
                 : "\(unsettled.count) unsettled \(unsettled.count == 1 ? "bill" : "bills") left before payday",
             rows: rows,
             actionTitle: "Open Coming up",

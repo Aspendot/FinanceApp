@@ -9,6 +9,7 @@ struct ReviewInboxSheet: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: AppSession
 
+    @State private var saveFailed = false
     @State private var inspectedEntry: ReviewQueueItem?
     @State private var demoClearedIDs: Set<String> = []
 
@@ -60,6 +61,11 @@ struct ReviewInboxSheet: View {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
                 }
+            }
+            .alert("Could not save the review", isPresented: $saveFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your entries are unchanged. Please try again.")
             }
             .sheet(item: $inspectedEntry) { entry in
                 if let data = activeData, let item = entry.item {
@@ -283,13 +289,20 @@ struct ReviewInboxSheet: View {
         }
     }
 
+    private func saveReview(_ operation: @MainActor @escaping () async throws -> Void) {
+        Task {
+            do { try await operation() }
+            catch { saveFailed = true }
+        }
+    }
+
     private func applyCategory(entry: ReviewQueueItem, item: BudgetItem, suggestion: CategorySuggestion) {
         if session.isDemo {
             withAnimation { _ = demoClearedIDs.insert(entry.id) }
             return
         }
-        Task {
-            try? await model.applyCategoryAndMarkReviewed(
+        saveReview {
+            try await model.applyCategoryAndMarkReviewed(
                 for: item,
                 group: suggestion.group,
                 category: suggestion.category,
@@ -303,9 +316,9 @@ struct ReviewInboxSheet: View {
             withAnimation { _ = demoClearedIDs.insert(entry.id) }
             return
         }
-        Task {
+        saveReview {
             let excludedGroup = activeData?.bundle.layerConfig.resolvedExcludedGroup ?? "Excluded"
-            try? await model.applyCategoryAndMarkReviewed(
+            try await model.applyCategoryAndMarkReviewed(
                 for: item,
                 group: excludedGroup,
                 category: label,
@@ -319,9 +332,9 @@ struct ReviewInboxSheet: View {
             withAnimation { _ = demoClearedIDs.insert(entry.id) }
             return
         }
-        Task {
+        saveReview {
             let workGroup = activeData?.bundle.layerConfig.resolvedWorkGroup ?? "Work"
-            try? await model.applyCategoryAndMarkReviewed(
+            try await model.applyCategoryAndMarkReviewed(
                 for: item,
                 group: workGroup,
                 category: "Work expense",
@@ -335,7 +348,7 @@ struct ReviewInboxSheet: View {
             withAnimation { _ = demoClearedIDs.insert(id) }
             return
         }
-        Task { await model.markReviewed(keys: [id]) }
+        saveReview { try await model.markReviewed(keys: [id]) }
     }
 
     private func dismissAlertEntry(entry: ReviewQueueItem, alert: FinanceAlert) {
@@ -343,9 +356,8 @@ struct ReviewInboxSheet: View {
             withAnimation { _ = demoClearedIDs.insert(entry.id) }
             return
         }
-        Task {
-            await model.dismissAlert(id: alert.id)
-            await model.markReviewed(keys: [entry.id])
+        saveReview {
+            try await model.markReviewed(keys: [entry.id], dismissing: alert.id)
         }
     }
 
@@ -355,6 +367,6 @@ struct ReviewInboxSheet: View {
             withAnimation { demoClearedIDs.formUnion(keys) }
             return
         }
-        Task { await model.markReviewed(keys: keys) }
+        saveReview { try await model.markReviewed(keys: keys) }
     }
 }

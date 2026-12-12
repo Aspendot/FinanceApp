@@ -182,12 +182,11 @@ struct CashFlowRunwayView: View {
                                 .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .foregroundStyle(Theme.heroInk)
                             Button("Set") {
-                                let clean = startingCashInput.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                if let val = Int(clean) {
-                                    startingCashOverride = val
-                                }
+                                guard let value = CashInput.yen(startingCashInput) else { return }
+                                startingCashOverride = value
                                 editingStartingCash = false
                             }
+                            .disabled(CashInput.yen(startingCashInput) == nil)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.heroTop)
                             .padding(.horizontal, 14)

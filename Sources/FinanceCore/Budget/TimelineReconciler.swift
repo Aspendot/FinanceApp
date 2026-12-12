@@ -16,6 +16,7 @@ public enum TimelineReconciler {
         /// True when `BankLayering` confirmed this row is a genuinely new intraday transaction on the
         /// account's `asOf` snapshot day (not already reflected in `AccountBalance.asOfRowAmounts`).
         public var isPostSnapshotIntraday: Bool
+        public var transactionID: String?
         /// Optional specific merchant resolved from a matched email receipt (e.g. an Apple app/sub name
         /// paired to a generic `APPLE.CO` bank line), preventing unrelated purchases from clearing bills.
         public var resolvedMerchant: String?
@@ -30,8 +31,10 @@ public enum TimelineReconciler {
             description: String,
             isPostSnapshotIntraday: Bool = false,
             resolvedMerchant: String? = nil,
-            isUnattributedAggregator: Bool = false
+            isUnattributedAggregator: Bool = false,
+            transactionID: String? = nil
         ) {
+            self.transactionID = transactionID
             self.source = source
             self.date = date
             self.amount = amount
@@ -169,13 +172,14 @@ public enum TimelineReconciler {
     /// is cleared and `next = true` is set on the following `payday == true` entry.
     public static func reconcileWithMetadata(
         timeline: [TimelineEntry],
-        bankRows: [BankRow]
-    ) -> (timeline: [TimelineEntry], usedRowIndices: Set<Int>) {
+        bankRows: [BankRow],
+        fromNotice: Bool = false
+    ) -> (timeline: [TimelineEntry], usedRowIndices: Set<Int>, keysByRow: [Int: String]) {
         guard !timeline.isEmpty, !bankRows.isEmpty else {
-            return (timeline, [])
+            return (timeline, [], [:])
         }
         guard timeline.contains(where: { ($0.done != true || $0.phoneChecked == true) && $0.match != nil }) else {
-            return (timeline, [])
+            return (timeline, [], [:])
         }
 
         var rowsBySource: [String: [ParsedRow]] = [:]
@@ -184,7 +188,7 @@ public enum TimelineReconciler {
             rowsBySource[row.source, default: []].append(ParsedRow(index: index, row: row, dayNumber: day))
         }
         guard !rowsBySource.isEmpty else {
-            return (timeline, [])
+            return (timeline, [], [:])
         }
 
         var candidates: [CandidatePair] = []
@@ -262,7 +266,7 @@ public enum TimelineReconciler {
         }
 
         guard !candidates.isEmpty else {
-            return (timeline, [])
+            return (timeline, [], [:])
         }
 
         candidates.sort { a, b in
@@ -273,6 +277,7 @@ public enum TimelineReconciler {
         var result = timeline
         var matchedEntries = Set<Int>()
         var usedRows = Set<Int>()
+        var keysByRow: [Int: String] = [:]
 
         for pair in candidates {
             guard !matchedEntries.contains(pair.entryIndex),
@@ -281,10 +286,12 @@ public enum TimelineReconciler {
 
             matchedEntries.insert(pair.entryIndex)
             usedRows.insert(pair.rowIndex)
+            keysByRow[pair.rowIndex] = BillCheckoff.key(for: timeline[pair.entryIndex])
 
             let row = bankRows[pair.rowIndex]
             result[pair.entryIndex].done = true
             result[pair.entryIndex].phoneChecked = nil
+            result[pair.entryIndex].noticePending = fromNotice ? true : nil
             result[pair.entryIndex].date = row.date
             if result[pair.entryIndex].cardBilled == true {
                 result[pair.entryIndex].billedAmount = abs(row.amount)
@@ -329,9 +336,9 @@ public enum TimelineReconciler {
                     || (entry.amount > 0 && entry.event != true && entry.borrowed != true && entry.cardBilled != true
                         && (entry.done != true || (entry.phoneChecked == true && entry.match != nil)))
             }
-            return (filtered, usedRows)
+            return (filtered, usedRows, keysByRow)
         }
-        return (result, usedRows)
+        return (result, usedRows, keysByRow)
     }
 
     public static func reconcile(
@@ -399,7 +406,7 @@ public enum TimelineReconciler {
             }
         }
 
-        var currentTimeline = regularRows.isEmpty ? timeline : reconcile(timeline: timeline, bankRows: regularRows)
+        var currentTimeline = regularRows.isEmpty ? timeline : reconcileWithMetadata(timeline: timeline, bankRows: regularRows, fromNotice: true).timeline
         guard !appleItems.isEmpty else { return currentTimeline }
 
         // Match each Apple receipt only against open entries whose service name agrees with `item.merchant`.
@@ -442,6 +449,7 @@ public enum TimelineReconciler {
             if let idx = bestIdx {
                 currentTimeline[idx].done = true
                 currentTimeline[idx].phoneChecked = nil
+                currentTimeline[idx].noticePending = true
                 currentTimeline[idx].date = item.date
                 if currentTimeline[idx].cardBilled == true {
                     currentTimeline[idx].billedAmount = item.amount

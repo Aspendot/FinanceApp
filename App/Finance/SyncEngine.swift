@@ -153,19 +153,10 @@ enum PaymentNotifications {
     static func request(for alert: PendingPaymentAlert, privacyMasked: Bool = SharedStore.privacyMasked) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         if privacyMasked {
-            if alert.isDecline == true {
-                content.title = "Payment declined · \(alert.sourceLabel)"
-                content.body = "Open Finance to review."
-                return request(id: "decline-\(alert.messageID)", content: content)
-            }
-            if alert.isConfirmed == true {
-                content.title = "New deposit · \(alert.sourceLabel)"
-                content.body = "Open Finance to view."
-                return request(id: "bank-\(alert.messageID)", content: content)
-            }
-            content.title = "New payment · \(alert.sourceLabel)"
-            content.body = "Pending · open Finance to view."
-            return request(id: "payment-\(alert.messageID)", content: content)
+            content.title = "Finance"
+            content.body = "Open Finance to review new activity."
+            let prefix = alert.isDecline == true ? "decline-" : (alert.isConfirmed == true ? "bank-" : "payment-")
+            return request(id: prefix + alert.messageID, content: content)
         }
         let hasShop = !alert.merchant.isEmpty && alert.merchant != PendingBuilder.missingMerchantPlaceholder
         let amount = Money.payment(alert.amount)
@@ -197,9 +188,9 @@ enum PaymentNotifications {
         return request(id: "payment-\(alert.messageID)", content: content)
     }
 
-    static func request(for summary: PendingPaymentSummary) -> UNNotificationRequest {
+    static func request(for summary: PendingPaymentSummary, privacyMasked: Bool) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = summary.count == 1 ? "1 new payment" : "\(summary.count) new payments"
+        content.title = privacyMasked ? "Finance" : (summary.count == 1 ? "1 new payment" : "\(summary.count) new payments")
         content.body = "Open Finance to review."
         return request(id: "payment-summary-\(summary.id)", content: content)
     }
@@ -419,7 +410,7 @@ actor SyncEngine {
                 let request: UNNotificationRequest
                 let alertID: String?
                 if let summary = nextState.pendingSummary {
-                    request = PaymentNotifications.request(for: summary)
+                    request = PaymentNotifications.request(for: summary, privacyMasked: isPrivacyMasked)
                     alertID = nil
                     nextState.pendingSummary = nil
                 } else if let index = nextState.alertQueue.firstIndex(where: { !failedAlerts.contains($0.messageID) }) {
@@ -637,7 +628,7 @@ actor SyncEngine {
                 localModifications: localMods,
                 today: JST.day(now)
             )
-            FinanceData.publishWidget(finance.widgetSnapshot(privacyMasked: masked), force: force)
+            FinanceData.publishWidget(finance.widgetSnapshot(privacyMasked: masked || SharedStore.privacyMasked), force: force)
         } else if hasCredentials {
             FinanceData.publishWidget(FinanceData.noticeOnlySnapshot(notices: notices, now: now, privacyMasked: masked), force: force)
         }
@@ -911,11 +902,6 @@ actor SyncEngine {
         let committedAny = await committer.committedAnyBatch
         var postProcessingError: String?
         if syncResult != nil || committedAny || mfStateChanged || driveImported {
-            do {
-                try publishCurrentWidget()
-            } catch {
-                postProcessingError = "Could not update the widget snapshot."
-            }
             if let bundle {
                 let mfState = (try? MoneyForwardStore.loadState()) ?? MoneyForwardState()
                 let localMods = LocalDataStore.loadModifications()
@@ -928,11 +914,15 @@ actor SyncEngine {
                     localModifications: localMods,
                     today: JST.day(Date())
                 )
+                FinanceData.publishWidget(finance.widgetSnapshot)
                 await BillReminderScheduler.sync(
                     timeline: finance.timeline,
                     preferences: LocalDataStore.loadNotificationPreferences(),
                     privacyMasked: SharedStore.privacyMasked
                 )
+            } else {
+                do { try publishCurrentWidget() }
+                catch { postProcessingError = "Could not update the widget snapshot." }
             }
         }
         do {
@@ -1106,9 +1096,16 @@ actor SyncEngine {
         }
 
         let previouslySeen = mfState.seenTransactionIDs
-        let existing = completed
-            ? mfState.transactions.filter { $0.date < startDate || $0.date > today }
-            : mfState.transactions
+        let retained = BankRefresh.retained(
+            existing: mfState.transactions, fetched: fetched, completed: completed,
+            start: startDate, today: today, mapping: mfState.accountMapping, bundle: bundle
+        )
+        let existing = retained.rows
+        if !retained.missingSources.isEmpty {
+            failure = MissingBankActivity()
+            mfState.lastErrorMessage = MissingBankActivity.message
+            completed = false
+        }
         let notices = await committer.storeState.notices
         let merged = MoneyForwardStore.merge(
             existing: existing, fetched: fetched, bundle: bundle,
@@ -1203,20 +1200,8 @@ actor SyncEngine {
         mapping: [String: String],
         today: String
     ) -> String {
-        let mappedSources = Set(mapping.values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        let coverageStarts: [String]
-        if let bundle {
-            let candidateSources = mappedSources.isEmpty ? Set(bundle.coverage.keys) : mappedSources
-            coverageStarts = candidateSources.compactMap { source in
-                JST.addingDays(-7, to: bundle.coverage[source]?.end ?? bundle.asOf)
-            }
-        } else {
-            coverageStarts = []
-        }
-
-        if let earliest = coverageStarts.min() { return min(earliest, today) }
-        if let bundle { return min(bundle.asOf, today) }
-        return JST.addingDays(-defaultMoneyForwardLookbackDays, to: today) ?? today
+        BankRefresh.startDay(bundle: bundle, mapping: mapping, today: today,
+                             defaultDays: defaultMoneyForwardLookbackDays)
     }
 
     private static func isNearNightlyMaintenance(at date: Date) -> Bool {
@@ -1254,7 +1239,12 @@ actor SyncEngine {
         }
     }
 
+    private struct MissingBankActivity: Error {
+        static let message = "A bank was missing from the refresh. Kept its previous activity."
+    }
+
     private static func moneyForwardDiagnostic(for error: any Error) -> String {
+        if error is MissingBankActivity { return MissingBankActivity.message }
         guard let mfError = error as? MoneyForwardClientError else {
             return "Money Forward sync failed."
         }

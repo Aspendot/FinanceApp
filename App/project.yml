@@ -79,6 +79,9 @@ targets:
   FinanceWidget:
     type: app-extension
     platform: iOS
+    dependencies:
+      - package: FinanceKit
+        product: FinanceCore
     sources:
       - path: FinanceWidget
       - path: Shared

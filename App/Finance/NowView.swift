@@ -10,7 +10,9 @@ struct NowView: View {
     @State private var inspectedPayment: InspectedPayment?
     @State private var selectedBill: TimelineEntry?
     @State private var showingCashBreakdown = false
+    @State private var paymentError = false
     @State private var showAfterPayday = false
+    @State private var showSettledDays = false
     @State private var showStoppedSubs = false
     @State private var showGoodToKnow = false
     @State private var screenCache = ScreenModelCache<String, NowScreenModel>()
@@ -41,10 +43,10 @@ struct NowView: View {
                             if screen.reviewQueueCount > 0 {
                                 reviewInboxBanner(count: screen.reviewQueueCount)
                             }
-                            if !screen.alerts.isEmpty {
+                            if !privacyMasked && !screen.alerts.isEmpty {
                                 alertsSection(screen: screen, scrollProxy: scrollProxy)
                             }
-                            if !screen.watchList.isEmpty {
+                            if !privacyMasked && !screen.watchList.isEmpty {
                                 watchListSection(screen: screen, data: data)
                             }
                             comingUpSection(screen: screen)
@@ -52,10 +54,13 @@ struct NowView: View {
                             if !screen.recentPending.isEmpty {
                                 recentPendingSection(screen: screen, data: data)
                             }
-                            if !screen.debts.isEmpty || !screen.notes.isEmpty {
+                            if !privacyMasked && (!screen.debts.isEmpty || !screen.notes.isEmpty) {
                                 debtsSection(screen: screen)
                             }
-                            if !screen.subscriptionSummary.isEmpty {
+                            if !data.possibleRenewals.isEmpty && !privacyMasked {
+                                renewalReview(data.possibleRenewals)
+                            }
+                            if !privacyMasked && !screen.subscriptionSummary.isEmpty {
                                 subscriptionsSection(screen: screen)
                             }
                         } else if !session.hasCompletedInitialLoad {
@@ -115,6 +120,16 @@ struct NowView: View {
                                 Label("Add payment", systemImage: "plus.circle")
                             }
                             Button {
+                                session.activeSheet = .cashEntry(.transfer(nil))
+                            } label: {
+                                Label("Record transfer", systemImage: "arrow.left.arrow.right")
+                            }
+                            Button {
+                                session.activeSheet = .cashEntry(.balance(nil))
+                            } label: {
+                                Label("Check balance", systemImage: "building.columns")
+                            }
+                            Button {
                                 session.activeSheet = .scanReceipt
                             } label: {
                                 Label("Scan receipt or slip", systemImage: "doc.text.viewfinder")
@@ -137,14 +152,18 @@ struct NowView: View {
                 await model.syncGmail()
             }
             .sheet(item: $inspectedPayment) { inspected in
-                if let data = activeData {
+                if privacyMasked {
+                    PrivacyNotice()
+                } else if let data = activeData {
                     PaymentDetailSheet(item: inspected.item, data: data)
                 }
             }
             .sheet(isPresented: $showingCashBreakdown) {
-                if let data = activeData, let liveCash = data.liveCash {
+                if privacyMasked {
+                    PrivacyNotice()
+                } else if let data = activeData, let liveCash = data.liveCash {
                     BankCashBreakdownSheet(
-                        liveCash: liveCash,
+                        initialCash: liveCash,
                         payday: data.payday,
                         onOpenRunway: {
                             showingCashBreakdown = false
@@ -152,6 +171,9 @@ struct NowView: View {
                         }
                     )
                 }
+            }
+            .alert("Could not update the bill", isPresented: $paymentError) {
+                Button("OK", role: .cancel) {}
             }
             .confirmationDialog(
                 MaskedMoney.redactText(selectedBill?.item ?? "Scheduled item", masked: privacyMasked),
@@ -177,11 +199,17 @@ struct NowView: View {
                         return nil
                     }()
                     if bill.event != true && bill.cardBilled != true && bill.amount > 0 && (bill.done != true || isPhoneChecked) {
-                        Button(isPhoneChecked ? "Mark unpaid" : "Mark paid on phone") {
-                            let target = bill
+                        Button(isPhoneChecked ? "Undo payment" : "Mark paid") {
                             selectedBill = nil
                             guard !session.isDemo else { return }
-                            Task { await model.toggleBillCheckoff(for: target) }
+                            if isPhoneChecked {
+                                Task {
+                                    do { try await model.undoPayment(bill) }
+                                    catch { paymentError = true }
+                                }
+                            } else {
+                                session.activeSheet = .cashEntry(.payment(bill))
+                            }
                         }
                     }
                     if bill.event != true {
@@ -206,7 +234,7 @@ struct NowView: View {
                 if let bill = selectedBill {
                     let shownAmount = bill.cardBilled == true ? (bill.billedAmount ?? bill.amount) : bill.amount
                     let amt = shownAmount == 0 ? "" : MaskedMoney.payment(shownAmount, masked: privacyMasked) + " · "
-                    let noteText = bill.note.map { "\n\(MaskedMoney.redactText($0, masked: privacyMasked))" } ?? ""
+                    let noteText = privacyMasked ? "" : bill.note.map { "\n\(MaskedMoney.redactText($0, masked: privacyMasked))" } ?? ""
                     Text(amt + DayText.long(bill.date) + noteText)
                 }
             }
@@ -538,22 +566,39 @@ struct NowView: View {
             primaryDays = screen.timelineDays
             afterPaydayDays = []
         }
-        let visibleDays = showAfterPayday ? screen.timelineDays : primaryDays
+        let days = showAfterPayday ? screen.timelineDays : primaryDays
+        let history = Set(days.filter(\.canCollapse).map(\.date))
+        let visibleDays = showSettledDays ? days : days.filter { !history.contains($0.date) }
+        let customReminderKeys = Set(model.localModifications.customReminders.map {
+            BillCheckoff.key(for: $0.asTimelineEntry())
+        })
 
         return FinanceCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 8) {
                     SectionLabel("Coming up", symbol: "calendar.badge.clock")
                     Spacer(minLength: 8)
-                    Text("Tap a bill to update")
+                    Text(privacyMasked ? "Privacy Mode" : "Tap a bill to update")
                         .font(.caption)
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
+                    if !history.isEmpty {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { showSettledDays.toggle() }
+                        } label: {
+                            Label(showSettledDays ? "Hide settled days" : "Show settled days (\(history.count))",
+                                  systemImage: showSettledDays ? "chevron.up" : "clock.arrow.circlepath")
+                                .font(.footnote.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .tint(Theme.accent)
+                    }
                     ForEach(Array(visibleDays.enumerated()), id: \.element.id) { index, day in
-                        if day.showsMonthHeader {
+                        let startsMonth = index == 0 || visibleDays[index - 1].monthKey != day.monthKey
+                        if startsMonth {
                             HStack(spacing: 8) {
                                 Text(DayText.monthUpper(day.monthKey))
                                     .font(.caption2.weight(.bold))
@@ -569,15 +614,12 @@ struct NowView: View {
                         }
                         if day.isNextPayday {
                             paydayDivider(date: day.date)
-                                .padding(.top, index > 0 && !day.showsMonthHeader ? 12 : 4)
+                                .padding(.top, index > 0 && !startsMonth ? 12 : 4)
                                 .padding(.bottom, 8)
-                        } else if index > 0 && !day.showsMonthHeader {
+                        } else if index > 0 && !startsMonth {
                             HairlineDivider()
                                 .padding(.vertical, 10)
                         }
-                        let customReminderKeys = Set(model.localModifications.customReminders.map {
-                            BillCheckoff.key(for: $0.asTimelineEntry())
-                        })
                         ComingUpDayRow(
                             day: day,
                             today: session.today,
@@ -621,7 +663,7 @@ struct NowView: View {
                     .buttonStyle(.plain)
                 }
 
-                if showAfterPayday, let afterNote = screen.afterNote, !afterNote.isEmpty {
+                if !privacyMasked, showAfterPayday, let afterNote = screen.afterNote, !afterNote.isEmpty {
                     HairlineDivider()
                     Text(MaskedMoney.redactText(afterNote, masked: privacyMasked))
                         .font(.caption)
@@ -686,7 +728,7 @@ struct NowView: View {
                     }
                 }
 
-                Text("From bank emails, not on a statement yet. Tap any row for details.")
+                Text("From bank emails. Tap a row to review it.")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -746,9 +788,9 @@ struct NowView: View {
     }
 
     private func pendingPreviewRow(_ item: BudgetItem, counted: Bool) -> some View {
-        let safeMerchant = MaskedMoney.redactText(item.merchant, masked: privacyMasked)
+        let safeMerchant = privacyMasked ? "Pending payment" : item.merchant
         let amountText = MaskedMoney.payment(item.amount, masked: privacyMasked)
-        let amountColor = item.amount < 0 ? Theme.good : Theme.ink
+        let amountColor = !privacyMasked && item.amount < 0 ? Theme.good : Theme.ink
 
         return Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -982,6 +1024,35 @@ struct NowView: View {
 
     // MARK: - Subscriptions summary (Running vs Stopped & Cancelled)
 
+    private func renewalReview(_ candidates: [RecurringCandidate]) -> some View {
+        FinanceCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel("Possible recurring charges", symbol: "repeat.circle")
+                Text("Same amount in each of the last three full months. Review the payments before treating this as a subscription.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                ForEach(candidates.prefix(5)) { candidate in
+                    Button {
+                        session.openPayments(query: candidate.merchant, source: candidate.source)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(candidate.merchant).font(.subheadline.weight(.medium))
+                                Text(candidate.source).font(.caption).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Text(MaskedMoney.yen(candidate.amount, masked: privacyMasked)).monospacedDigit()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private func subscriptionsSection(screen: NowScreenModel) -> some View {
         let summary = screen.subscriptionSummary
         return FinanceCard {
@@ -1186,7 +1257,7 @@ struct PaydayHeroCard: View {
     private var heroSubtitle: String {
         let base = "To \(DayText.long(payday.next.date))"
         if let live = liveCash {
-            if live.remainingInflowsSum > 0 {
+            if !privacyMasked && live.remainingInflowsSum > 0 {
                 return "\(base) · bank cash + inflows − unpaid bills"
             }
             return "\(base) · bank cash after unpaid bills"
@@ -1218,7 +1289,7 @@ struct PaydayHeroCard: View {
                 parts.append("\(b.paidBillsCount) paid")
             }
             if live.phoneCheckedBillsSum > 0 {
-                parts.append("incl. phone-checked")
+                parts.append("Phone payments deducted")
             }
             return parts.joined(separator: " · ")
         }
@@ -1498,7 +1569,7 @@ struct PaydayHeroCard: View {
                         Image(systemName: "chart.xyaxis.line")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.heroAccent)
-                        Text("90-day runway & What-If simulator")
+                        Text("Explore the next 90 days")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.heroInk)
                         Spacer()
@@ -1524,7 +1595,7 @@ struct PaydayHeroCard: View {
         if let live = liveCash {
             FrostedMetricTile(fillHeight: fillHeight) {
                 HStack(spacing: 4) {
-                    Text("Cash in banks")
+                    Text("Cash now · est.")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(Theme.heroInkMuted)
                     Spacer(minLength: 2)
@@ -1567,22 +1638,13 @@ struct PaydayHeroCard: View {
     }
 
     private func bankAccountsFootnote(_ live: LiveCashSummary) -> String {
-        var parts: [String]
-        if live.accounts.count == 1, let only = live.accounts.first {
-            parts = ["\(only.label) · as of \(DayText.short(only.asOf))"]
-        } else {
-            parts = live.accounts.map { acc in
-                "\(acc.label) \(MaskedMoney.yen(acc.estimatedBalance, masked: privacyMasked))"
-            }
-            if let earliestAsOf = live.accounts.map(\.asOf).min() {
-                parts.append("as of \(DayText.short(earliestAsOf))")
-            }
+        var parts: [String] = []
+        if live.needsReview { parts.append("Check activity") }
+        if live.accounts.contains(where: { $0.balanceCheck != nil }) { parts.append("Balance checked") }
+        if let oldest = live.oldestStatement {
+            parts.append("Statements through \(DayText.short(oldest))")
         }
-        if live.pendingDebitOutflow > 0 {
-            parts.append("after −\(MaskedMoney.yen(live.pendingDebitOutflow, masked: privacyMasked)) pending")
-        } else if live.pendingDebitOutflow < 0 {
-            parts.append("incl. +\(MaskedMoney.yen(-live.pendingDebitOutflow, masked: privacyMasked)) refund")
-        }
+        if live.pendingDebitOutflow != 0 || live.hasLocalEstimate { parts.append("Includes recent activity") }
         return parts.joined(separator: " · ")
     }
 
@@ -1952,13 +2014,10 @@ struct ComingUpDayRow: View {
         let barWash: Color = (!privacyMasked && cash.cashNow < 0) ? Theme.badWash : Theme.goodWash
         let barStroke: Color = (!privacyMasked && cash.cashNow < 0) ? Theme.bad : Theme.good
         let holdLabel: String? = {
+            guard !privacyMasked else { return nil }
             var pieces: [String] = []
-            if cash.overdueUnpaidSum > 0 && cash.pastPhoneHeldSum > 0 {
-                pieces.append("−\(MaskedMoney.yen(cash.priorHeldSum, masked: privacyMasked)) prior bills")
-            } else if cash.overdueUnpaidSum > 0 {
+            if cash.overdueUnpaidSum > 0 {
                 pieces.append("−\(MaskedMoney.yen(cash.overdueUnpaidSum, masked: privacyMasked)) prior unpaid")
-            } else if cash.pastPhoneHeldSum > 0 {
-                pieces.append("−\(MaskedMoney.yen(cash.pastPhoneHeldSum, masked: privacyMasked)) awaiting debit")
             }
             if cash.pastPendingInflowsSum > 0 {
                 pieces.append("+\(MaskedMoney.yen(cash.pastPendingInflowsSum, masked: privacyMasked)) expected in")
@@ -1967,6 +2026,7 @@ struct ComingUpDayRow: View {
             return "After " + pieces.joined(separator: " · ")
         }()
         let holdAccessibilityText: String? = {
+            guard !privacyMasked else { return nil }
             var pieces: [String] = []
             if cash.priorHeldSum > 0 {
                 pieces.append("prior bills \(MaskedMoney.accessibility(cash.priorHeldSum, masked: privacyMasked))")
@@ -1983,7 +2043,7 @@ struct ComingUpDayRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Cash now")
+                        Text("Cash now · est.")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.ink2)
                         Text(MaskedMoney.yen(cash.cashNow, masked: privacyMasked))
@@ -2004,7 +2064,7 @@ struct ComingUpDayRow: View {
                             .fill(nowTint)
                             .frame(width: 6, height: 6)
                             .accessibilityHidden(true)
-                        Text("Cash now")
+                        Text("Cash now · est.")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.ink2)
                         Spacer(minLength: 8)
@@ -2058,6 +2118,7 @@ struct ComingUpDayRow: View {
     }
 
     private func isInteractiveEntry(_ entry: TimelineEntry) -> Bool {
+        if privacyMasked { return false }
         if entry.event != true { return true }
         if let id = entry.id, id.hasPrefix("rem:") { return true }
         return BillCheckoff.matches(entry, in: customReminderKeys)
@@ -2124,11 +2185,13 @@ struct ComingUpDayRow: View {
             if entry.payday == true { list.append(("Payday", .good)) }
             if entry.done == true {
                 if isPhoneChecked {
-                    list.append(("Paid (phone)", .accent))
+                    list.append(("Paid on phone", .accent))
+                } else if entry.noticePending == true {
+                    list.append(("Payment notice", .accent))
                 } else if isCardBilled {
                     list.append(("Charged", .good))
                 } else {
-                    let doneLabel = entry.amount < 0 ? "Received" : (entry.amount > 0 ? "Paid" : "Done")
+                    let doneLabel = privacyMasked ? "Done" : entry.amount < 0 ? "Received" : (entry.amount > 0 ? "Paid" : "Done")
                     list.append((doneLabel, .neutral))
                 }
             }
@@ -2146,7 +2209,7 @@ struct ComingUpDayRow: View {
             return Theme.ink2.opacity(0.82)
         }()
 
-        let displayTitle = MaskedMoney.redactText(entry.item, masked: privacyMasked)
+        let displayTitle = privacyMasked ? "Scheduled item" : entry.item
 
         return Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -2164,7 +2227,7 @@ struct ComingUpDayRow: View {
                             .minimumScaleFactor(0.5)
                             .allowsTightening(true)
                     }
-                    if let note = entry.note, !note.isEmpty {
+                    if !privacyMasked, let note = entry.note, !note.isEmpty {
                         Text(MaskedMoney.redactText(note, masked: privacyMasked))
                             .font(.caption)
                             .foregroundStyle(Theme.muted)
@@ -2204,7 +2267,7 @@ struct ComingUpDayRow: View {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    if let note = entry.note, !note.isEmpty {
+                    if !privacyMasked, let note = entry.note, !note.isEmpty {
                         Text(MaskedMoney.redactText(note, masked: privacyMasked))
                             .font(.caption)
                             .foregroundStyle(Theme.muted)
@@ -2244,13 +2307,13 @@ struct ComingUpDayRow: View {
     }
 
     private func entryAccessibilityLabel(_ entry: TimelineEntry, tags: [String], remainingBalance: Int?) -> String {
-        var parts = [DayText.long(day.date), MaskedMoney.redactText(entry.item, masked: privacyMasked)]
+        var parts = [DayText.long(day.date), privacyMasked ? "Scheduled item" : entry.item]
         let displayAmount = entry.cardBilled == true ? (entry.billedAmount ?? entry.amount) : entry.amount
         if entry.event != true && displayAmount != 0 {
             parts.append(MaskedMoney.paymentAccessibility(displayAmount, masked: privacyMasked))
         }
         parts.append(contentsOf: tags)
-        if let note = entry.note, !note.isEmpty {
+        if !privacyMasked, let note = entry.note, !note.isEmpty {
             parts.append(MaskedMoney.redactText(note, masked: privacyMasked))
         }
         if let balance = remainingBalance {

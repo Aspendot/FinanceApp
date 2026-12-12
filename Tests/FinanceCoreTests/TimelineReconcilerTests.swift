@@ -363,7 +363,7 @@ struct TimelineReconcilerTests {
                 id: "tx-sub",
                 connectedAccountID: "acc-bank",
                 date: "2026-04-06",
-                amount: 1650,
+                amount: 1700,
                 description: "デビット1 123456 SAMPLE-SUB"
             ),
         ]
@@ -374,7 +374,7 @@ struct TimelineReconcilerTests {
                 kind: .purchase,
                 receivedAt: "2026-04-05T12:00:00+09:00",
                 occurredOn: "2026-04-05",
-                amount: 1650,
+                amount: 1700,
                 currency: "JPY",
                 merchant: "SAMPLE SUBSCRIPTION STORE",
                 reference: "123456",
@@ -397,7 +397,7 @@ struct TimelineReconcilerTests {
 
         let reconciled = TimelineReconciler.reconcile(timeline: bundle.timeline, bankRows: layered.bankRows)
         #expect(reconciled[0].done == true)
-        #expect(reconciled[0].amount == 1650)
+        #expect(reconciled[0].amount == 1700)
         #expect(reconciled[0].estimate == nil)
     }
 
@@ -428,7 +428,7 @@ struct TimelineReconcilerTests {
             TimelineEntry(
                 date: "2026-04-15",
                 item: "App Basic",
-                amount: 650,
+                amount: 700,
                 match: TimelineMatch(source: "Sample Bank", pattern: "APP\\.COM/BILL", dir: "out", window: [-5, 5], minAmount: 500, maxAmount: 800)
             ),
             TimelineEntry(
@@ -447,7 +447,7 @@ struct TimelineReconcilerTests {
         let labels = ["sample_bank": "Sample Bank", "sample_debit": "Sample Debit", "sample_card": "Sample Card"]
         let pending = [
             BudgetItem(date: "2026-04-14", source: "Sample Debit", merchant: "APP.COM/BILL", amount: 3_000, group: "Subscriptions", category: "Apps", isPending: true),
-            BudgetItem(date: "2026-04-15", source: "Sample Card", merchant: "SAMPLE GYM", amount: 3_058, group: "Other", category: "Gym", isPending: true),
+            BudgetItem(date: "2026-04-15", source: "Sample Card", merchant: "SAMPLE GYM", amount: 3_200, group: "Other", category: "Gym", isPending: true),
         ]
 
         let reconciled = TimelineReconciler.reconcilePendingNotices(
@@ -458,15 +458,15 @@ struct TimelineReconcilerTests {
         )
         #expect(reconciled[1].done == true)
         #expect(reconciled[1].amount == 3_000)
-        // App Basic (¥650) must NOT be matched by the ¥3,000 APP.COM/BILL notice.
+        // App Basic (¥700) must NOT be matched by the ¥3,000 APP.COM/BILL notice.
         #expect(reconciled[2].done == nil)
         // Card-billed gym marks done and updates billedAmount without adding to cash amount.
         #expect(reconciled[3].done == true)
         #expect(reconciled[3].amount == 0)
-        #expect(reconciled[3].billedAmount == 3_058)
+        #expect(reconciled[3].billedAmount == 3_200)
 
         let payday = try #require(PaydayView.compute(timeline: reconciled, today: "2026-04-15"))
-        // Card Gym is excluded from outs; App Pro is already done; only App Basic (¥650) remains unpaid.
+        // Card Gym is excluded from outs; App Pro is already done; only App Basic (¥700) remains unpaid.
         let live = try #require(LiveCashSummary.compute(
             accountBalances: balances,
             sourceLabels: labels,
@@ -475,9 +475,9 @@ struct TimelineReconcilerTests {
             payday: payday
         ))
         // Bank cash: 100,000 - 3,000 (pending App Pro debit) = 97,000.
-        // Remaining bills: 650 (App Basic only — App Pro is NOT subtracted a second time, Card Gym is ¥0).
+        // Remaining bills: 700 (App Basic only — App Pro is NOT subtracted a second time, Card Gym is ¥0).
         #expect(live.estimatedBankCash == 97_000)
-        #expect(live.remainingBillsSum == 650)
-        #expect(live.cashLeftUntilPayday == 96_350)
+        #expect(live.remainingBillsSum == 700)
+        #expect(live.cashLeftUntilPayday == 96_300)
     }
 }

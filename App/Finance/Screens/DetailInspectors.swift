@@ -323,6 +323,7 @@ struct DebtDetailSheet: View {
                         Button("Save") {
                             saveBalance(for: debt)
                         }
+                        .disabled(CashInput.yen(balanceInput) == nil)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.heroTop)
                         .padding(.horizontal, 14)
@@ -514,8 +515,7 @@ struct DebtDetailSheet: View {
     }
 
     private func saveBalance(for debt: DebtEntry) {
-        let digits = balanceInput.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(digits), value >= 0 else { return }
+        guard let value = CashInput.yen(balanceInput) else { return }
         editingBalance = false
         guard !session.isDemo else { return }
         Task {
@@ -653,6 +653,7 @@ struct CategoryDetailSheet: View {
                         Button("Save") {
                             saveTarget()
                         }
+                        .disabled(CashInput.yen(targetInput) == nil)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
@@ -772,8 +773,7 @@ struct CategoryDetailSheet: View {
     }
 
     private func saveTarget() {
-        let digits = targetInput.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(digits), value >= 0 else { return }
+        guard let value = CashInput.yen(targetInput) else { return }
         editingTarget = false
         guard !session.isDemo else { return }
         Task {
@@ -936,6 +936,13 @@ struct AddReminderSheet: View {
     @State private var date = Date()
     @State private var note = ""
     @State private var saving = false
+    @State private var saveFailed = false
+
+    private var billAmount: Int? {
+        if isEvent { return 0 }
+        guard let amount = CashInput.yen(amountText), amount > 0 else { return nil }
+        return amount
+    }
 
     var body: some View {
         NavigationStack {
@@ -983,8 +990,12 @@ struct AddReminderSheet: View {
                         save()
                     }
                     .fontWeight(.semibold)
-                    .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || billAmount == nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .interactiveDismissDisabled(saving)
+            .alert("Could not save the reminder", isPresented: $saveFailed) {
+                Button("OK", role: .cancel) {}
             }
             .onAppear {
                 if let defaultTitle { title = defaultTitle }
@@ -997,7 +1008,7 @@ struct AddReminderSheet: View {
     private func save() {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { return }
-        let amount = isEvent ? 0 : (Int(amountText.replacingOccurrences(of: ",", with: "")) ?? 0)
+        guard !saving, let amount = billAmount else { return }
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let reminder = CustomReminder(
             date: JST.day(date),
@@ -1013,8 +1024,10 @@ struct AddReminderSheet: View {
         saving = true
         Task {
             defer { saving = false }
-            try? await model.addCustomReminder(reminder)
-            dismiss()
+            do {
+                try await model.addCustomReminder(reminder)
+                dismiss()
+            } catch { saveFailed = true }
         }
     }
 }
@@ -1029,7 +1042,10 @@ struct BankCashBreakdownSheet: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: AppSession
 
-    let liveCash: LiveCashSummary
+    let initialCash: LiveCashSummary
+    private var liveCash: LiveCashSummary { session.resolvedData(from: model)?.liveCash ?? initialCash }
+    @State private var entryMode: CashEntryMode?
+    @State private var updateFailed = false
     let payday: PaydayView?
     let onOpenRunway: () -> Void
 
@@ -1042,7 +1058,7 @@ struct BankCashBreakdownSheet: View {
                     HeroVaultCard(accentTint: (!privacyMasked && liveCash.cashLeftUntilPayday < 0) ? Theme.heroCoral : Theme.heroGlow) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                SectionLabel("Live bank cash math", symbol: "building.columns.fill", color: Theme.heroInkMuted)
+                                SectionLabel("Cash after bills", symbol: "building.columns.fill", color: Theme.heroInkMuted)
                                 Spacer()
                                 if liveCash.isEstimate {
                                     QuietTag("Estimate", tone: .hero)
@@ -1064,40 +1080,20 @@ struct BankCashBreakdownSheet: View {
                     FinanceCard {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionLabel("Bank accounts", symbol: "banknote")
+                            Text("Bank transfers can arrive late. Check a balance to use the amount shown in your bank app now.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.muted)
                             ForEach(Array(liveCash.accounts.enumerated()), id: \.element.id) { index, acc in
                                 if index > 0 {
                                     HairlineDivider()
                                 }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(alignment: .firstTextBaseline) {
-                                        Text(acc.label)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(Theme.ink)
-                                        Spacer()
-                                        Text(MaskedMoney.yen(acc.estimatedBalance, masked: privacyMasked))
-                                            .font(.subheadline.weight(.bold))
-                                            .monospacedDigit()
-                                            .foregroundStyle(privacyMasked ? Theme.ink : (acc.estimatedBalance < 0 ? Theme.bad : Theme.good))
-                                    }
-                                    breakdownSubRow(
-                                        label: "Confirmed balance (through \(DayText.short(acc.asOf)))",
-                                        value: MaskedMoney.yen(acc.confirmedBalance, masked: privacyMasked)
-                                    )
-                                    if acc.postCoverageDelta != 0 {
-                                        breakdownSubRow(
-                                            label: "Bank rows since \(DayText.short(acc.asOf))",
-                                            value: MaskedMoney.signed(acc.postCoverageDelta, masked: privacyMasked),
-                                            color: acc.postCoverageDelta < 0 ? Theme.ink2 : Theme.good
-                                        )
-                                    }
-                                    if acc.pendingDebitOutflow != 0 {
-                                        breakdownSubRow(
-                                            label: "Unsettled debit notices",
-                                            value: MaskedMoney.signed(-acc.pendingDebitOutflow, masked: privacyMasked),
-                                            color: Theme.accent
-                                        )
-                                    }
-                                }
+                                accountDetails(acc)
+                            }
+                            if liveCash.unassignedPayments > 0 {
+                                breakdownSubRow(
+                                    label: "Paid without a linked account",
+                                    value: MaskedMoney.signed(-liveCash.unassignedPayments, masked: privacyMasked)
+                                )
                             }
                             HairlineDivider()
                             HStack {
@@ -1140,13 +1136,6 @@ struct BankCashBreakdownSheet: View {
                                 value: MaskedMoney.signed(-liveCash.remainingBillsSum, masked: privacyMasked),
                                 color: Theme.ink2
                             )
-                            if liveCash.phoneCheckedBillsSum > 0 {
-                                breakdownRow(
-                                    label: "Marked paid on phone (awaiting bank debit)",
-                                    value: MaskedMoney.signed(-liveCash.phoneCheckedBillsSum, masked: privacyMasked),
-                                    color: Theme.muted
-                                )
-                            }
                             HairlineDivider()
                             HStack {
                                 Text("Cash left until payday")
@@ -1203,7 +1192,11 @@ struct BankCashBreakdownSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .background(Theme.page)
-            .navigationTitle("Bank cash breakdown")
+            .navigationTitle("Cash now")
+            .sheet(item: $entryMode) { CashEntrySheet(mode: $0) }
+            .alert("Could not update cash", isPresented: $updateFailed) {
+                Button("OK", role: .cancel) {}
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1211,6 +1204,87 @@ struct BankCashBreakdownSheet: View {
                         .fontWeight(.semibold)
                 }
             }
+        }
+    }
+
+    private func accountDetails(_ acc: LiveAccountBalance) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            breakdownRow(
+                label: privacyMasked ? "Account" : acc.label,
+                value: MaskedMoney.yen(acc.estimatedBalance, masked: privacyMasked),
+                color: privacyMasked ? Theme.ink : (acc.estimatedBalance < 0 ? Theme.bad : Theme.good)
+            )
+            breakdownSubRow(
+                label: "Statement through \(DayText.short(acc.asOf))",
+                value: MaskedMoney.yen(acc.confirmedBalance, masked: privacyMasked)
+            )
+            if let check = acc.balanceCheck {
+                let time = String(check.observedAt.dropFirst(11).prefix(5))
+                breakdownSubRow(
+                    label: "Using balance checked \(DayText.short(check.day)) at \(time)",
+                    value: MaskedMoney.yen(check.balance, masked: privacyMasked), color: Theme.accent
+                )
+            }
+            if acc.postCoverageDelta != 0 {
+                breakdownSubRow(label: "Later bank activity",
+                                value: MaskedMoney.signed(acc.postCoverageDelta, masked: privacyMasked))
+            }
+            if acc.pendingDebitOutflow != 0 {
+                breakdownSubRow(label: "Pending debit notices",
+                                value: MaskedMoney.signed(-acc.pendingDebitOutflow, masked: privacyMasked))
+            }
+            if acc.phonePaid > 0 {
+                breakdownSubRow(label: "Paid on phone",
+                                value: MaskedMoney.signed(-acc.phonePaid, masked: privacyMasked))
+            }
+            ForEach(acc.provisionalTransfers) { transfer in
+                HStack {
+                    breakdownSubRow(
+                        label: privacyMasked || transfer.note.isEmpty ? "Recorded transfer" : transfer.note,
+                        value: MaskedMoney.signed(-transfer.amount, masked: privacyMasked)
+                    )
+                    if !session.isDemo && !privacyMasked {
+                        Button("Undo") { undo(transfer.id, source: acc.source) }
+                            .font(.caption.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
+                }
+            }
+            if acc.uncertainRows > 0 {
+                Label("Some same-day activity may overlap. Check your balance again.", systemImage: "clock")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warnText)
+            }
+            if !session.isDemo && !privacyMasked {
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions(acc) }
+                    VStack(alignment: .leading) { actions(acc) }
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
+                if acc.balanceCheck != nil {
+                    Button("Use statement again") { undo(nil, source: acc.source) }
+                        .font(.footnote)
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actions(_ account: LiveAccountBalance) -> some View {
+        Button("Check balance") { entryMode = .balance(account.source) }
+            .accessibilityLabel("Check balance for \(account.label)")
+        Button("Record transfer") { entryMode = .transfer(account.source) }
+            .accessibilityLabel("Record transfer for \(account.label)")
+    }
+
+    private func undo(_ transfer: UUID?, source: String) {
+        Task {
+            do {
+                if let transfer { try await model.undoTransfer(transfer) }
+                else { try await model.checkBalance(source: source, amount: nil) }
+            } catch { updateFailed = true }
         }
     }
 

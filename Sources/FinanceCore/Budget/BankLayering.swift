@@ -666,7 +666,8 @@ public enum BankLayering {
                 amount: row.transaction.amount,
                 description: row.transaction.description,
                 isPostSnapshotIntraday: intradayPostSnapshotTxIDs.contains(row.transaction.id),
-                resolvedMerchant: merchantByTransaction[row.transaction.id]
+                resolvedMerchant: merchantByTransaction[row.transaction.id],
+                transactionID: row.transaction.id
             )
         }
 
@@ -704,7 +705,8 @@ public enum BankLayering {
                 amount: row.transaction.amount,
                 description: row.transaction.description,
                 isPostSnapshotIntraday: isIntradayNew,
-                resolvedMerchant: merchantByTransaction[row.transaction.id]
+                resolvedMerchant: merchantByTransaction[row.transaction.id],
+                transactionID: row.transaction.id
             ))
         }
 

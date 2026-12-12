@@ -288,7 +288,8 @@ enum DriveSync {
         do {
             stored = try BundleInbox.storeIfNewer(plaintext)
         } catch {
-            state.lastErrorMessage = "Downloaded Drive bundle is invalid."
+            state.lastErrorMessage = (error as? BundleInbox.StoreError)?.errorDescription
+                ?? "Downloaded Drive bundle is invalid."
             try? DriveSyncStore.saveState(state)
             throw error
         }

@@ -13,6 +13,10 @@ finance-feed: notice emails in, notice lines and a match report out.
       Matches notices to statement rows inside each source's coverage
       ({"<source>": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}}).
 
+  finance-feed replay
+      Reads a bundle, bank rows, notices, edits and day as one JSON object on stdin.
+      Prints a private JSON cash report. No network or file writes.
+
   finance-feed show <message.json>
       Prints the sender, subject and the text a parser sees, then the outcome.
       For writing parsers on a private machine; it prints email content.
@@ -188,6 +192,7 @@ func match(_ noticesPath: String, _ rowsPath: String, _ coveragePath: String, _ 
 let args = Array(CommandLine.arguments.dropFirst())
 do {
     switch (args.first, args.count) {
+    case ("replay", 1): try replay()
     case ("parse", 4): try parse(args[1], args[2], args[3])
     case ("match", 5): try match(args[1], args[2], args[3], args[4])
     case ("show", 2): try show(args[1])

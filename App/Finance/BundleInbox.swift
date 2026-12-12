@@ -1,4 +1,5 @@
 import FinanceCore
+import FinanceSync
 import Foundation
 
 /// Imports a complete bundle from Google Drive sync or the fallback Documents folder.
@@ -17,9 +18,12 @@ enum BundleInbox {
 
     enum StoreError: LocalizedError, Sendable {
         case invalidTimestamp
+        case incompleteHistory
 
         var errorDescription: String? {
             switch self {
+            case .incompleteHistory:
+                return "This export is missing bank history. Your previous data is still in place."
             case .invalidTimestamp:
                 return "The bundle has an invalid generatedAt timestamp."
             }
@@ -122,9 +126,11 @@ enum BundleInbox {
         importLock.lock()
         defer { importLock.unlock() }
         let current = try readStoredData()
-        let storedDate = current.flatMap { try? DataBundle.decode(from: $0) }.flatMap { timestamp($0.generatedAt) }
+        let previous = current.flatMap { try? DataBundle.decode(from: $0) }
+        let storedDate = previous.flatMap { timestamp($0.generatedAt) }
         let isNew = storedDate.map { candidateDate > $0 } ?? true
         guard isNew else { return .notNewer }
+        guard BankRefresh.accepts(bundle, replacing: previous) else { throw StoreError.incompleteHistory }
 
         let fm = FileManager.default
         var folder = storage

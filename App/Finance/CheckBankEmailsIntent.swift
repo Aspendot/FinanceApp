@@ -15,6 +15,9 @@ struct CheckBankEmailsIntent: AppIntent {
         let report = await BackgroundAssertion.run(name: "FinanceShortcutSync") {
             await SyncEngine.shared.run(trigger: .shortcut, minimumInterval: 180, timeLimit: 25)
         }
+        if SharedStore.privacyMasked {
+            return .result(dialog: IntentDialog("Open Finance to review sync status."))
+        }
         let message: String
         switch report.outcome {
         case .updated:
@@ -84,7 +87,7 @@ struct LogPaymentIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let trimmedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard amount != 0, !trimmedMerchant.isEmpty else {
+        guard amount != 0, amount.magnitude < 100_000_000_000, !trimmedMerchant.isEmpty else {
             return .result(dialog: IntentDialog("Enter an amount and merchant name."))
         }
 
@@ -112,13 +115,10 @@ struct LogPaymentIntent: AppIntent {
         try LocalDataStore.mutateModifications { mods in
             mods.manualEntries.insert(entry, at: 0)
         }
-        try? await SyncEngine.shared.publishCurrentWidget()
+        try? SyncEngine.shared.publishCurrentWidget()
         NotificationCenter.default.post(name: .backgroundGmailSyncUpdated, object: nil)
 
-        if SharedStore.privacyMasked {
-            return .result(dialog: IntentDialog("Payment logged in Finance."))
-        }
-        return .result(dialog: IntentDialog("Logged \(Money.payment(amount)) at \(trimmedMerchant) under \(classified.category)."))
+        return .result(dialog: IntentDialog("Payment logged in Finance."))
     }
 }
 
@@ -149,10 +149,13 @@ struct PaydaySummaryIntent: AppIntent {
         let leftAmount = data.liveCash?.cashLeftUntilPayday
             ?? data.paydayBreakdown?.estimatedRemainingDiscretionary
             ?? payday.left
-        let leftLabel = data.liveCash != nil ? "bank cash left after unpaid bills" : "estimated left after bills"
+        let leftLabel = "estimated left after open bills"
         var parts = [
             "\(Money.yen(leftAmount)) \(leftLabel), \(FinanceFormat.daysLabel(payday.daysToPayday)) until payday"
         ]
+        if let cash = data.liveCash, let oldest = cash.oldestStatement {
+            parts.append("Cash now about \(Money.yen(cash.estimatedBankCash)). Statements through \(DayText.short(oldest))")
+        }
         if let breakdown = data.paydayBreakdown, breakdown.dayToDaySpentSincePayday > 0 {
             parts.append("day-to-day spent \(Money.yen(breakdown.dayToDaySpentSincePayday))")
         }
@@ -180,6 +183,12 @@ struct FinanceShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Check bank emails",
             systemImageName: "envelope.badge"
+        )
+        AppShortcut(
+            intent: OpenTransferIntent(),
+            phrases: ["Record a transfer in \(.applicationName)"],
+            shortTitle: "Record transfer",
+            systemImageName: "arrow.left.arrow.right"
         )
         AppShortcut(
             intent: LogPaymentIntent(),

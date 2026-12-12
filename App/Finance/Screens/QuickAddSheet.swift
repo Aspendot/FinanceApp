@@ -11,7 +11,7 @@ struct QuickAddSheet: View {
     @State private var isMoneyIn = false
     @State private var merchant = ""
     @State private var source = "Cash"
-    @State private var selectedGroup = "Living"
+    @State private var selectedGroup = Categorizer.uncategorized.group
     @State private var selectedCategory = "Uncategorized"
     @State private var categoryManuallyPicked = false
     @State private var date = Date()
@@ -24,11 +24,7 @@ struct QuickAddSheet: View {
     }
 
     private var parsedAmount: Int? {
-        let digits = amountText
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "¥", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(digits), value > 0 else { return nil }
+        guard let value = CashInput.yen(amountText), value > 0 else { return nil }
         return isMoneyIn ? -value : value
     }
 
@@ -81,6 +77,7 @@ struct QuickAddSheet: View {
                             .font(.system(size: 26, weight: .semibold, design: .rounded))
                             .foregroundStyle((isMoneyIn ? Theme.good : Theme.ink).opacity(0.72))
                         TextField("0", text: $amountText)
+                            .accessibilityLabel("Amount in yen")
                             .keyboardType(.numberPad)
                             .font(.system(size: 38, weight: .bold, design: .rounded))
                             .monospacedDigit()
@@ -88,6 +85,9 @@ struct QuickAddSheet: View {
                     }
                     .padding(.vertical, 4)
 
+                    if !amountText.isEmpty && parsedAmount == nil {
+                        Text("Enter a positive amount in whole yen.").foregroundStyle(Theme.warnText)
+                    }
                     Picker("Direction", selection: $isMoneyIn) {
                         Text("Money out").tag(false)
                         Text("Money in / refund").tag(true)
@@ -191,7 +191,7 @@ struct QuickAddSheet: View {
                 } header: {
                     SectionLabel("Details")
                 } footer: {
-                    Text("Saved privately on this phone and included in Payments, Months and budget targets.")
+                    Text("Updates spending only. For bank cash, use Record transfer or Mark paid.")
                         .font(.footnote)
                         .foregroundStyle(Theme.muted)
                 }
@@ -222,21 +222,20 @@ struct QuickAddSheet: View {
                     .disabled(saving || parsedAmount == nil || merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .onAppear {
-                if let first = categoryOptions.first {
-                    selectedCategory = first.category
-                    selectedGroup = first.group
-                }
-            }
+            .onChange(of: parsedAmount) { _, _ in autoCategorize(merchant: merchant) }
+            .onChange(of: date) { _, _ in autoCategorize(merchant: merchant) }
+            .interactiveDismissDisabled(saving)
         }
     }
 
     private func autoCategorize(merchant raw: String) {
         guard !categoryManuallyPicked, let data = activeData else { return }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        selectedGroup = Categorizer.uncategorized.group
+        selectedCategory = Categorizer.uncategorized.category
+        guard !trimmed.isEmpty, let amount = parsedAmount else { return }
         let categorizer = Categorizer(rules: data.bundle.rules)
-        let res = categorizer.categorize(merchant: trimmed, amount: parsedAmount ?? 1000, date: JST.day(date))
+        let res = categorizer.categorize(merchant: trimmed, amount: amount, date: JST.day(date))
         if res.category != "Uncategorized" {
             selectedGroup = res.group
             selectedCategory = res.category
@@ -247,7 +246,7 @@ struct QuickAddSheet: View {
     }
 
     private func save() {
-        guard let amount = parsedAmount else { return }
+        guard !saving, let amount = parsedAmount else { return }
         let trimmedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedMerchant.isEmpty else { return }
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)

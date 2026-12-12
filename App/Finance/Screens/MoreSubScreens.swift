@@ -164,6 +164,9 @@ struct LocalDataSettingsView: View {
                 SettingsValueRow(label: "Category overrides", value: "\(mods.categoryOverrides.count)")
                 SettingsValueRow(label: "Edited targets", value: "\(mods.targetOverrides.count)")
                 SettingsValueRow(label: "Edited debt balances", value: "\(mods.debtBalanceOverrides.count)")
+                SettingsValueRow(label: "Balance checks", value: "\(mods.balanceChecks.count)")
+                SettingsValueRow(label: "Recorded transfers", value: "\(mods.bankMovements.count)")
+                SettingsValueRow(label: "Bills marked paid", value: "\(mods.billCheckoffs.count)")
                 SettingsValueRow(label: "Custom reminders", value: "\(mods.customReminders.count)")
                 if model.gmailConnected && model.driveScopeGranted && model.driveKeyPaired {
                     Button("Push phone edits to Drive now") {
@@ -362,7 +365,7 @@ struct LocalDataSettingsView: View {
             } header: {
                 SectionLabel("Encrypted backup")
             } footer: {
-                Text("Seals your manual entries, CSV imports and category overrides with AES-256-GCM before saving to Files.")
+                Text("Encrypts phone entries, cash updates, reminders and rules before saving to Files.")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
             }
@@ -515,6 +518,14 @@ struct SyncHealthView: View {
             if let data = activeData {
                 Section {
                     SettingsValueRow(label: "Bundle snapshot", value: DayText.short(data.bundle.asOf))
+                    if let cash = data.liveCash {
+                        ForEach(cash.accounts) { account in
+                            SettingsValueRow(label: account.label + " statement", value: DayText.short(account.asOf))
+                        }
+                    }
+                    SettingsValueRow(label: "Unresolved matches", value: String(data.ambiguousMatches))
+                    Text("A refresh checks for updates. Transfers can take longer to appear in a statement.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
                     SettingsValueRow(label: "Generated", value: FinanceFormat.bundleTimestamp(data.bundle.generatedAt))
                     SettingsValueRow(label: "Total items", value: data.allItems.count.formatted())
                     SettingsValueRow(label: "Confirmed MF rows", value: "\(data.confirmedBankCount)")
@@ -534,9 +545,9 @@ struct SyncHealthView: View {
                             }
                         }
                     } header: {
-                        SectionLabel("Statement coverage")
+                        SectionLabel("Latest activity by source")
                     } footer: {
-                        Text("Emails dated before a source's coverage end stay out of totals so nothing is counted twice.")
+                        Text("The latest activity can be newer than a complete statement. Check the bank dates above for coverage.")
                             .font(.footnote)
                             .foregroundStyle(Theme.muted)
                     }
