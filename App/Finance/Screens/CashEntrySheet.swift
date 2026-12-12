@@ -108,6 +108,8 @@ struct CashEntrySheet: View {
                     if failed { Text("Could not save. Your previous data is still in place.").foregroundStyle(Theme.bad) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.page)
             .navigationTitle(mode.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

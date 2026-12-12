@@ -299,7 +299,7 @@ struct DebtDetailSheet: View {
         HeroVaultCard(accentTint: Theme.heroCoral) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    SectionLabel("Current balance", symbol: "percent", color: Theme.heroInkMuted)
+                    SectionLabel("Balance estimate", symbol: "percent", color: Theme.heroInkMuted)
                     Spacer()
                     Button(editingBalance ? "Cancel" : "Update balance") {
                         editingBalance.toggle()
@@ -1193,7 +1193,10 @@ struct BankCashBreakdownSheet: View {
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .background(Theme.page)
             .navigationTitle("Cash now")
-            .sheet(item: $entryMode) { CashEntrySheet(mode: $0) }
+            .sheet(item: $entryMode) { mode in
+                if case .balance(let source) = mode { AccountControl(source: source, checking: true) }
+                else { CashEntrySheet(mode: mode) }
+            }
             .alert("Could not update cash", isPresented: $updateFailed) {
                 Button("OK", role: .cancel) {}
             }

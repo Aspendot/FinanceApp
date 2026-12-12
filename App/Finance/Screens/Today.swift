@@ -201,18 +201,8 @@ struct WalletStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(15)
         .frame(width: stacked ? nil : 163, alignment: .leading)
         .foregroundStyle(.white)
-        .background {
-            ZStack {
-                color
-                Canvas { context, rect in
-                    for i in 0...16 {
-                        let radius = CGFloat(22 + 5 * i)
-                        let shape = CGRect(x: rect.width - radius, y: -radius * 1.23, width: radius * 2, height: radius * 2)
-                        context.stroke(Path(ellipseIn: shape), with: .color(.white.opacity(0.10)), lineWidth: 0.7)
-                    }
-                }.accessibilityHidden(true)
-            }
-        }.clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .background { WalletPaper(color: color) }
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
             .accessibilityElement(children: .combine)
     }
 }

@@ -184,6 +184,8 @@ struct RootView: View {
         switch sheet {
         case .account(let source):
             AccountControl(source: source)
+        case .cashEntry(.balance(let source)):
+            AccountControl(source: source, checking: true)
         case .cashEntry(let mode):
             CashEntrySheet(mode: mode)
         case .quickAdd:
@@ -247,7 +249,7 @@ struct RootView: View {
             Tab("Payments", systemImage: "list.bullet.rectangle", value: AppTab.payments) {
                 PaymentsView()
             }
-            Tab("Spending", systemImage: "chart.donut", value: AppTab.months) {
+            Tab("Spending", systemImage: "chart.pie.fill", value: AppTab.months) {
                 MonthsView()
             }
             Tab("Forecast", systemImage: "chart.xyaxis.line", value: AppTab.forecast) {
@@ -272,7 +274,7 @@ struct PrivacyNotice: View {
             Text("Amounts, notes and charts are hidden. Turning off Privacy Mode also reveals amounts in widgets and alerts.")
         } actions: {
             Button("Turn off Privacy Mode") { session.privacyMasked = false }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(Theme.action)
             Button("Cancel") { dismiss() }
                 .frame(minHeight: 44)
         }

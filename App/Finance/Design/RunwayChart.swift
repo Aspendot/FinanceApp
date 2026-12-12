@@ -48,12 +48,16 @@ struct PrivateCanvas: View {
     @EnvironmentObject private var session: AppSession
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Image(systemName: "eye.slash").font(.largeTitle).foregroundStyle(Theme.accent)
+            Image(systemName: "eye.slash").font(.system(size: 36, weight: .medium)).foregroundStyle(Theme.accent)
+                .frame(width: 84, height: 84)
+                .background(Theme.accentWash, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.accent.opacity(0.2)))
+                .accessibilityHidden(true)
             Text("Privacy Mode").font(.largeTitle.bold())
             Text("Amounts, activity and charts are hidden on this screen and in widgets.")
                 .foregroundStyle(Theme.ink2)
             Button("Show finances") { session.privacyMasked = false }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glassProminent).tint(Theme.action)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 38)
     }
@@ -105,7 +109,7 @@ struct RunwayChart: View {
         if !masked, let first = points.first, let last = points.last {
             VStack(alignment: .leading, spacing: 8) {
                 plot(first: first, last: last)
-                    .frame(height: forecast ? 210 : 160)
+                    .frame(height: typeSize.isAccessibilitySize ? 254 : (forecast ? 210 : 164))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Estimated cash trajectory")
                     .accessibilityValue(speech(for: selected ?? first))
@@ -169,7 +173,9 @@ struct RunwayChart: View {
                     .foregroundStyle(Theme.muted.opacity(0.45))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text("Payday").font(.caption2.bold()).foregroundStyle(Theme.ink2)
+                        Text("Payday").font(.system(size: typeSize.isAccessibilitySize ? 19 : 11, weight: .semibold))
+                            .foregroundStyle(Theme.ink2).padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Theme.track, in: Capsule())
                     }
             }
             if let focus {
@@ -184,16 +190,20 @@ struct RunwayChart: View {
         .chartYScale(domain: range)
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { tick in
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: typeSize.isAccessibilitySize ? 3 : 4)) { tick in
                 AxisGridLine().foregroundStyle(Theme.grid.opacity(0.38))
                 if let value = tick.as(Int.self) {
-                    AxisValueLabel { Text(FinanceFormat.compactYen(value)).font(.caption2).foregroundStyle(Theme.muted) }
+                    AxisValueLabel {
+                        Text(FinanceFormat.compactYen(value))
+                            .font(.system(size: typeSize.isAccessibilitySize ? 18 : 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
             }
         }
         .chartXSelection(value: $cursor)
         .chartLegend(.hidden)
-        .padding(.top, 20)
+        .padding(.top, typeSize.isAccessibilitySize ? 54 : 32)
     }
 
     private func speech(for p: CashFlowDayPoint) -> String {
@@ -212,5 +222,26 @@ struct RunwayChart: View {
                 DetailLine(label: e.title + (e.isEstimate ? " · Est." : ""), value: Money.payment(e.amount))
             }
         }.font(.footnote)
+    }
+}
+
+/// Fine concentric lines make the wallet and review surfaces feel related.
+struct WalletPaper: View {
+    var color = Color(red: 0.09, green: 0.14, blue: 0.26)
+    var large = false
+
+    var body: some View {
+        LinearGradient(colors: [color, color.opacity(0.92)], startPoint: .leading, endPoint: .trailing)
+            .overlay {
+                Canvas { context, size in
+                    for index in 0...25 {
+                        let radius = CGFloat(20 + 5 * index) * (large ? 1.45 : 0.76)
+                        let origin = CGPoint(x: size.width - radius * 0.86, y: -radius * 1.22)
+                        let shape = CGRect(origin: origin, size: CGSize(width: radius * 2, height: radius * 2))
+                        let opacity = max(0, 0.19 - Double(index) * 0.007)
+                        context.stroke(Path(ellipseIn: shape), with: .color(.white.opacity(opacity)), lineWidth: 0.85)
+                    }
+                }.accessibilityHidden(true)
+            }.accessibilityHidden(true)
     }
 }

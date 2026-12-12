@@ -12,7 +12,6 @@ struct SpendingCharts: View {
     @State private var frequency = false
     @State private var showAll = false
     @State private var stopped = false
-    @State private var moreSources = false
 
     private let palette: [Color] = [Theme.accent, Theme.good, Theme.warn, .purple, .pink, .cyan, .indigo, .brown]
     private var focus: SpendCurve.Sample? {
@@ -97,19 +96,31 @@ struct SpendingCharts: View {
                 }
             }
         }
+        .chartXScale(domain: 1...max(2, curve.points.count))
         .chartXAxis {
-            AxisMarks(values: .stride(by: 7)) { tick in
-                if let v = tick.as(Int.self) { AxisValueLabel { Text("D\(v)").font(.caption2) } }
+            AxisMarks(values: (size.isAccessibilitySize ? [1, 14, 28] : [1, 7, 14, 21, 28]).filter { $0 <= curve.points.count }) { tick in
+                if let v = tick.as(Int.self) {
+                    AxisValueLabel {
+                        Text("D\(v)").font(.system(size: size.isAccessibilitySize ? 18 : 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
             }
         }
         .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { mark in
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: size.isAccessibilitySize ? 3 : 4)) { mark in
                 AxisGridLine().foregroundStyle(Theme.grid.opacity(0.5))
-                if let y = mark.as(Int.self) { AxisValueLabel { Text(FinanceFormat.compactYen(y)).font(.caption2) } }
+                if let y = mark.as(Int.self) {
+                    AxisValueLabel {
+                        Text(FinanceFormat.compactYen(y))
+                            .font(.system(size: size.isAccessibilitySize ? 18 : 11, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
             }
         }
         .chartXSelection(value: $selectedDay).chartLegend(.hidden)
-        .frame(height: 188).padding(.vertical, 6)
+        .frame(height: size.isAccessibilitySize ? 245 : 188).padding(.vertical, 6)
     }
 
     private var categories: some View {
@@ -126,6 +137,15 @@ struct SpendingCharts: View {
                 }
                 .chartAngleSelection(value: $angle).chartLegend(.hidden)
                 .frame(width: 146, height: 146)
+                .overlay {
+                    if let slice, !size.isAccessibilitySize {
+                        let total = screen.categoryBars.reduce(0) { $0 + $1.sum }
+                        let share = Double(slice.sum) / Double(max(total, 1))
+                        Text(share.formatted(.percent.precision(.fractionLength(0))))
+                            .font(.title3.bold()).monospacedDigit().foregroundStyle(Theme.ink)
+                            .allowsHitTesting(false)
+                    }
+                }
                 if let slice {
                     Button { drill(slice) } label: {
                         VStack(alignment: .leading, spacing: 6) {

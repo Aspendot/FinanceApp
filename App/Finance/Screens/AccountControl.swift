@@ -71,6 +71,8 @@ struct AccountControl: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     let source: String?
+    var checking = false
+    @State private var selected: String?
     @State private var input = ""
     @State private var negative = false
     @State private var saving = false
@@ -81,34 +83,12 @@ struct AccountControl: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if !session.privacyMasked, let data = session.resolvedData(from: model),
-                   let cash = data.liveCash, let account = cash.accounts.first(where: { source == nil || $0.source == source }) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Kicker("Estimated balance")
-                            Figure(amount: account.estimatedBalance, size: 48)
-                            Text(account.label).font(.headline).foregroundStyle(Theme.ink2)
-                        }
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Check balance").font(.title2.bold())
-                            BalanceScanner(input: $input, negative: $negative)
-                            HStack {
-                                Text(negative ? "−¥" : "¥").foregroundStyle(Theme.muted)
-                                TextField("Bank balance", text: $input).keyboardType(.numberPad)
-                                    .monospacedDigit().privacySensitive()
-                            }.font(.title2.weight(.semibold)).padding(14)
-                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15))
-                            Toggle("Negative balance", isOn: $negative).font(.subheadline)
-                            Button("Save balance") { save(account) }.buttonStyle(.glassProminent)
-                                .disabled(saving || session.isDemo || CashInput.yen(input) == nil)
-                            Text("The screenshot stays on your iPhone. Only the balance you save syncs.")
-                                .font(.footnote).foregroundStyle(Theme.muted)
-                        }
-                        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                        layout {
-                            Button("Transfer", systemImage: "arrow.left.arrow.right") { transfer = true }
-                            Button("Cash entry", systemImage: "plus") { add = true }
-                        }.buttonStyle(.glass)
+                if !session.privacyMasked, let cash = session.resolvedData(from: model)?.liveCash,
+                   let account = cash.accounts.first(where: { (selected ?? source) == nil || $0.source == (selected ?? source) }) {
+                    VStack(alignment: .leading, spacing: 21) {
+                        heading(account, cash: cash)
+                        if !checking { shortcuts }
+                        editor(account).id(account.id)
                         evidence(account, cash: cash)
                     }.verticalScrollPage()
                     .sheet(isPresented: $transfer) { CashEntrySheet(mode: .transfer(account.source)) }
@@ -116,9 +96,75 @@ struct AccountControl: View {
                 } else { NoDataView() }
             }
             .background(Theme.page).scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(checking ? "Check balance" : "Account").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .alert("Could not save the balance", isPresented: $failed) { Button("OK") {} }
+        }
+    }
+
+    private func heading(_ account: LiveAccountBalance, cash: LiveCashSummary) -> some View {
+        let cutoff = max(account.balanceCheck?.day ?? account.asOf, account.asOf)
+        return VStack(alignment: .leading, spacing: 8) {
+            if checking && cash.accounts.count > 1 {
+                Menu {
+                    ForEach(cash.accounts) { candidate in
+                        Button(candidate.label) {
+                            input = ""
+                            negative = false
+                            selected = candidate.source
+                        }
+                    }
+                } label: {
+                    Label(account.label, systemImage: "chevron.up.chevron.down")
+                        .font(.headline).foregroundStyle(.white).multilineTextAlignment(.leading)
+                }.disabled(saving)
+            } else {
+                Label(account.label, systemImage: "building.columns.fill").font(.headline)
+            }
+            Figure(amount: account.estimatedBalance, size: 44, tint: .white)
+            Text("Estimate · Updated " + DayText.short(cutoff)).font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.82))
+        }
+        .foregroundStyle(.white)
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background { WalletPaper(large: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+    }
+
+    private var shortcuts: some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Button { transfer = true } label: {
+                Label("Transfer", systemImage: "arrow.left.arrow.right").frame(maxWidth: .infinity, minHeight: 32)
+            }
+            Button { add = true } label: {
+                Label("Cash entry", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 32)
+            }
+        }.buttonStyle(.glass).font(.subheadline.weight(.medium))
+    }
+
+    private func editor(_ account: LiveAccountBalance) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(checking ? "Bank reading" : "Check balance").font(.title2.bold())
+            BalanceScanner(input: $input, negative: $negative)
+            HStack {
+                Text(negative ? "−¥" : "¥").foregroundStyle(Theme.muted)
+                TextField("Amount", text: $input).keyboardType(.numberPad).monospacedDigit().privacySensitive()
+                    .accessibilityLabel("Balance in yen")
+                Button { negative.toggle() } label: {
+                    Image(systemName: "plus.forwardslash.minus").font(.body).frame(width: 44, height: 44)
+                }.accessibilityLabel("Negative balance").accessibilityValue(negative ? "On" : "Off")
+            }.font(.title2.weight(.semibold)).padding(.horizontal, 15).padding(.vertical, 6)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 15))
+            if let value = CashInput.yen(input) {
+                DetailLine(label: "New reading", value: Money.yen(negative ? -value : value))
+                Button("Save balance") { save(account) }.buttonStyle(.glassProminent).tint(Theme.action)
+                    .disabled(saving || session.isDemo)
+            } else if !input.isEmpty {
+                Text("Enter whole yen.").foregroundStyle(Theme.warnText)
+            }
+            Text("Scanned on this iPhone. Only your saved balance syncs.")
+                .font(.footnote).foregroundStyle(Theme.muted)
         }
     }
 

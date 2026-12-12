@@ -14,6 +14,7 @@ enum Theme {
     static let line = Color("Line")
     static let grid = Color("Grid")
     static let accent = Color("Accent")
+    static let action = Color(red: 0.20, green: 0.31, blue: 0.80)
     static let accentWash = Color("AccentWash")
     static let good = Color("Good")
     static let goodWash = Color("GoodWash")

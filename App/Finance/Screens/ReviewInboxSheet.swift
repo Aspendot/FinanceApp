@@ -81,31 +81,41 @@ struct ReviewInboxSheet: View {
 
     private func stack(_ card: ReviewQueueItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Kicker(card.reason.rawValue, color: card.alert == nil ? Theme.accent : Theme.warnText)
+            HStack(alignment: .center) {
+                Kicker(card.reason.rawValue, color: card.alert == nil ? .white.opacity(0.83) : Color.orange)
+                Spacer(minLength: 6)
+                if let item = card.item, !type.isAccessibilitySize {
+                    Image(systemName: CategoryStyle.forCategory(item.category).symbol)
+                        .frame(width: 34, height: 34).background(.white.opacity(0.14), in: Circle())
+                        .accessibilityHidden(true)
+                }
+            }
             if let item = card.item {
                 Button { detail = card } label: {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(item.merchant).font(.title.weight(.semibold)).multilineTextAlignment(.leading)
-                        Figure(amount: item.amount, size: 46, tint: item.amount < 0 ? Theme.good : Theme.ink, payment: true)
-                        Text(DayText.short(item.date) + " · " + item.source).font(.subheadline).foregroundStyle(Theme.ink2)
+                        Figure(amount: item.amount, size: 46, tint: item.amount < 0 ? .mint : .white, payment: true)
+                        Text(DayText.short(item.date) + " · " + item.source).font(.subheadline).foregroundStyle(.white.opacity(0.85))
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityHint("Show payment details")
-                Divider()
-                Text(item.category).font(.headline).foregroundStyle(Theme.ink2)
+                Rectangle().fill(.white.opacity(0.22)).frame(height: 1)
+                Text(item.category).font(.headline).foregroundStyle(.white)
             } else if let alert = card.alert {
                 Text(alert.title).font(.title2.bold())
-                Text(alert.detail).foregroundStyle(Theme.ink2)
+                Text(alert.detail).foregroundStyle(.white.opacity(0.86))
             }
-            Text("Swipe left to skip or right to clear").font(.caption).foregroundStyle(Theme.muted)
+            Text("Swipe left to skip or right to clear").font(.caption).foregroundStyle(.white.opacity(0.76))
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(22)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 28).stroke(Theme.line, lineWidth: 1))
+        .foregroundStyle(.white)
+        .background { WalletPaper(color: Color(red: 0.12, green: 0.16, blue: 0.36), large: true) }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: Color.black.opacity(0.10), radius: 14, y: 7)
         .offset(x: reduceMotion ? 0 : translation * 0.7)
         .rotationEffect(.degrees(reduceMotion ? 0 : Double(translation / 25)))
         .background {
             if queue.count > 1 {
-                RoundedRectangle(cornerRadius: 24).fill(Theme.accentWash).padding(.horizontal, 13).offset(y: 10)
+                RoundedRectangle(cornerRadius: 24).fill(Theme.accent.opacity(0.35)).padding(.horizontal, 15).offset(y: 9)
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 25)
@@ -150,7 +160,7 @@ struct ReviewInboxSheet: View {
         }
         actionRow {
             Button("Skip") { skip(card) }.buttonStyle(.glass)
-            Button("Reviewed", systemImage: "checkmark") { commit([card]) }.buttonStyle(.glassProminent)
+            Button("Reviewed", systemImage: "checkmark") { commit([card]) }.buttonStyle(.glassProminent).tint(Theme.action)
         }
     }
 

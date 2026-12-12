@@ -20,7 +20,6 @@ struct CashFlowRunwayView: View {
     @State private var due: Date?
     @State private var expanded = false
     @State private var startingCashOverride: Int? = nil
-    @State private var editingStartingCash = false
     @State private var startingCashInput = ""
     @State private var forecastCache = ScreenModelCache<String, CashFlowSummary>()
 
@@ -113,7 +112,7 @@ struct CashFlowRunwayView: View {
             }
             .onAppear {
                 if session.isDemo && ProcessInfo.processInfo.arguments.contains("what-if") && !privacyMasked {
-                    amount = "120000"
+                    amount = "120,000"
                     purchase = JST.addingDays(3, to: session.today).flatMap(DayText.date)
                 }
             }

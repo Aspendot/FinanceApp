@@ -169,9 +169,7 @@ struct PaymentsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 12) {
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                session.privacyMasked.toggle()
-                            }
+                            session.privacyMasked.toggle()
                         } label: {
                             Image(systemName: session.privacyMasked ? "eye.slash.fill" : "eye")
                                 .font(.subheadline.weight(.medium))
@@ -179,7 +177,7 @@ struct PaymentsView: View {
                         }
                         .accessibilityLabel(session.privacyMasked ? "Show amounts" : "Hide amounts")
 
-                        filterMenu
+                        if !privacyMasked { filterMenu }
 
                         Menu {
                             Button {
