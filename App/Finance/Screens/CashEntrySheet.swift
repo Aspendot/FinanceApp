@@ -40,6 +40,7 @@ enum CashEntryMode: Identifiable, Equatable {
 struct CashEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.privacyMasked) private var masked
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: AppSession
     let mode: CashEntryMode
@@ -134,9 +135,34 @@ struct CashEntrySheet: View {
                 Text(bill.item).font(.headline)
                 LabeledContent("Scheduled", value: DayText.long(bill.date))
             }
-            Picker("Account", selection: $source) {
-                Text("Choose account").tag("")
-                ForEach(accounts) { acc in Text(acc.label).tag(acc.source) }
+            if accounts.count == 1, let only = accounts.first {
+                LabeledContent("Account") {
+                    Text(only.label).fixedSize(horizontal: false, vertical: true)
+                }
+            } else if typeSize.isAccessibilitySize {
+                Text("Account").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(accounts) { option in
+                    Button {
+                        source = option.source
+                    } label: {
+                        HStack {
+                            Text(option.label)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            if option.source == source {
+                                Image(systemName: "checkmark").accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(source == option.source ? .isSelected : [])
+                }
+            } else {
+                Picker("Account", selection: $source) {
+                    Text("Choose account").tag("")
+                    ForEach(accounts) { acc in Text(acc.label).tag(acc.source) }
+                }
             }
             if let account {
                 LabeledContent("Current estimate", value: Money.yen(account.estimatedBalance))

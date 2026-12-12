@@ -1,7 +1,7 @@
 import FinanceCore
 import SwiftUI
 
-/// 10-second daily triage queue for new pending bank emails, uncategorized items, and anomalies.
+/// Review pending notices, uncategorized payments and unusual activity.
 struct ReviewInboxSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -82,12 +82,12 @@ struct ReviewInboxSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionLabel("Daily triage", symbol: "tray.full.fill", color: Theme.heroInkMuted)
+                        SectionLabel("To review", symbol: "tray.full.fill", color: Theme.heroInkMuted)
                         QuietTag(items.isEmpty ? "Clear" : "\(items.count) left", tone: .hero)
                     }
                 } else {
                     HStack {
-                        SectionLabel("Daily triage", symbol: "tray.full.fill", color: Theme.heroInkMuted)
+                        SectionLabel("To review", symbol: "tray.full.fill", color: Theme.heroInkMuted)
                         Spacer()
                         QuietTag(items.isEmpty ? "Clear" : "\(items.count) left", tone: .hero)
                     }
@@ -95,7 +95,7 @@ struct ReviewInboxSheet: View {
                 Text(items.isEmpty ? "Ledger is clean" : "\(items.count) \(items.count == 1 ? "item" : "items") to check")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(Theme.heroInk)
-                Text("Confirm categories in one tap or exclude non-spending charges. Changes sync back to your PC automatically.")
+                Text("Check the category or exclude a payment from spending. Your changes sync with the PC.")
                     .font(.footnote)
                     .foregroundStyle(Theme.heroInkMuted)
                     .fixedSize(horizontal: false, vertical: true)

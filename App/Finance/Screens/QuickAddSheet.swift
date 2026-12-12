@@ -209,6 +209,9 @@ struct QuickAddSheet: View {
             .scrollContentBackground(.hidden)
             .background(Theme.page)
             .navigationTitle("Add payment")
+            .onAppear {
+                if session.isDemo, let today = DayText.date(session.today) { date = today }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

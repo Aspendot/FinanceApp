@@ -375,7 +375,7 @@ struct NowView: View {
                                 .foregroundStyle(Theme.ink)
                             QuietTag("\(count)", tone: .accent)
                         }
-                        Text("Confirm pending notices and uncategorized items in 10 seconds")
+                        Text("Check pending notices and uncategorized payments")
                             .font(.caption)
                             .foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1332,7 +1332,7 @@ struct PaydayHeroCard: View {
                                 amount: heroLeft,
                                 color: (!privacyMasked && heroLeft < 0) ? Theme.heroCoral : Theme.heroInk
                             )
-                            if openBorrowedTotal > 0 {
+                            if !privacyMasked && openBorrowedTotal > 0 {
                                 Text("With credit: \(MaskedMoney.yen(totalWithCredit, masked: privacyMasked))")
                                     .font(.footnote.weight(.semibold))
                                     .monospacedDigit()
@@ -1370,7 +1370,7 @@ struct PaydayHeroCard: View {
                                     amount: heroLeft,
                                     color: (!privacyMasked && heroLeft < 0) ? Theme.heroCoral : Theme.heroInk
                                 )
-                                if openBorrowedTotal > 0 {
+                                if !privacyMasked && openBorrowedTotal > 0 {
                                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                                         Text("With credit:")
                                             .font(.footnote)
@@ -1419,13 +1419,14 @@ struct PaydayHeroCard: View {
                     onTogglePrivacy()
                 }
 
-                // Sculpted translucent allocation bar
-                SplitBar(
-                    bills: liveCash?.unsettledBillsSum ?? payday.outSum,
-                    left: heroLeft,
-                    borrowed: liveCash != nil ? 0 : payday.borrowedSum,
-                    onHeroSurface: true
-                )
+                if !privacyMasked {
+                    SplitBar(
+                        bills: liveCash?.unsettledBillsSum ?? payday.outSum,
+                        left: heroLeft,
+                        borrowed: liveCash != nil ? 0 : payday.borrowedSum,
+                        onHeroSurface: true
+                    )
+                }
 
                 // Frosted 2-up key tiles: Cash in banks (tappable breakdown) & Bills left (jumps to Coming up)
                 if dynamicTypeSize.isAccessibilitySize {
@@ -1448,7 +1449,7 @@ struct PaydayHeroCard: View {
                     }
                 }
 
-                if openBorrowedTotal > 0 {
+                if !privacyMasked && openBorrowedTotal > 0 {
                     let creditBreakdown: String = {
                         if openCreditSources.isEmpty {
                             return "If used: \(MaskedMoney.yen(totalWithCredit, masked: privacyMasked))"

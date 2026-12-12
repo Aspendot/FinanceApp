@@ -164,7 +164,7 @@ struct CashFlowRunwayView: View {
                     let deferredNote = forecast.excludedDeferredCardSources.isEmpty
                         ? ""
                         : " (\(forecast.excludedDeferredCardSources.joined(separator: ", ")) counted via monthly bills)"
-                    Text("Projects recurring bills, paydays, and your recent cash/debit pace (\(MaskedMoney.yen(forecast.baselineDailyBurn, masked: privacyMasked))/day)\(deferredNote).")
+                    Text("Based on upcoming bills, paydays and recent cash and debit spending\(deferredNote).")
                         .font(.footnote)
                         .foregroundStyle(Theme.heroInkMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -471,7 +471,7 @@ struct CashFlowRunwayView: View {
         FinanceCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    SectionLabel("What-if levers", symbol: "slider.horizontal.3")
+                    SectionLabel("Try a change", symbol: "slider.horizontal.3")
                     Spacer()
                     if !scenario.isBaseline {
                         let d = forecast.scenarioDelta

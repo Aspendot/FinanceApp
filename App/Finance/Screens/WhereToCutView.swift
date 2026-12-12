@@ -252,7 +252,7 @@ struct WhereToCutView: View {
 
     @ViewBuilder
     private func savingText(_ row: PlanRow) -> some View {
-        if let saving = row.monthlySaving {
+        if !privacyMasked, let saving = row.monthlySaving {
             if saving > 0 {
                 QuietTag("Saves \(MaskedMoney.yen(saving, masked: privacyMasked))", tone: .good)
             } else if saving < 0 {

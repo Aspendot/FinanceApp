@@ -467,7 +467,7 @@ struct MonthsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if screen.incomePoints.count >= 2 {
+            if !privacyMasked && screen.incomePoints.count >= 2 {
                 HStack(spacing: 8) {
                     Capsule()
                         .fill(Theme.good)

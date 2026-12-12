@@ -270,6 +270,7 @@ jobs:
 
           capture "now-light-masked" now light large
           capture "payments-dark-masked" payments dark large
+          capture "months-light-masked" months light large
           capture "runway-light-masked" runway light large
           capture "now-light-ax5" now light accessibility-extra-extra-extra-large
           capture "payments-light-ax5" payments light accessibility-extra-extra-extra-large
