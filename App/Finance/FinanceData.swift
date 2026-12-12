@@ -318,11 +318,13 @@ struct FinanceData: Sendable {
     }
 
     func isLocalItem(_ item: BudgetItem) -> Bool {
-        localItemKeys.contains(CategoryOverride.transactionFingerprint(for: item))
+        guard !item.isPending, item.isManual == true || item.source.caseInsensitiveCompare("Cash") == .orderedSame else { return false }
+        return localItemKeys.contains(CategoryOverride.transactionFingerprint(for: item))
     }
 
     func localEntryID(for item: BudgetItem) -> UUID? {
-        localEntryByFingerprint[CategoryOverride.transactionFingerprint(for: item)]
+        guard isLocalItem(item) else { return nil }
+        return localEntryByFingerprint[CategoryOverride.transactionFingerprint(for: item)]
     }
 
     func matchedNotice(for item: BudgetItem) -> Notice? {

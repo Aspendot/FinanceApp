@@ -387,13 +387,19 @@ public enum LocalDataApplier {
             }
         }
 
+        // Older exports did not mark cash entries. A bank payment with the same
+        // fingerprint as a deleted import must always stay in the ledger.
+        func isPhoneCopy(_ item: BudgetItem) -> Bool {
+            !item.isPending && (item.isManual == true || item.source.caseInsensitiveCompare("Cash") == .orderedSame)
+        }
+
         let filteredBase: [BudgetItem]
         if deleteBudget.isEmpty {
             filteredBase = baseItems
         } else {
             var remainingDeletes = deleteBudget
             filteredBase = baseItems.filter { item in
-                guard !item.isPending else { return true }
+                guard isPhoneCopy(item) else { return true }
                 let fp = CategoryOverride.transactionFingerprint(for: item)
                 if let count = remainingDeletes[fp], count > 0 {
                     remainingDeletes[fp] = count - 1
@@ -405,9 +411,11 @@ public enum LocalDataApplier {
 
         // Count confirmed base items by (date, source, amount, foldedMerchant) so round-tripped entries never double-count.
         var basePool: [String: Int] = [:]
+        var phoneCopies = Set<String>()
         for item in filteredBase where !item.isPending {
             let fp = CategoryOverride.transactionFingerprint(for: item)
             basePool[fp, default: 0] += 1
+            if isPhoneCopy(item) { phoneCopies.insert(fp) }
         }
 
         var localItems: [BudgetItem] = []
@@ -415,34 +423,16 @@ public enum LocalDataApplier {
         var entryByFP: [String: UUID] = [:]
         var superseded = 0
 
-        for entry in modifications.manualEntries {
+        for entry in modifications.manualEntries + modifications.importedEntries {
             let item = entry.asBudgetItem(config: config, layers: layers)
             let fp = CategoryOverride.transactionFingerprint(for: item)
             if let remaining = basePool[fp], remaining > 0 {
                 basePool[fp] = remaining - 1
                 superseded += 1
-                // Keep manual cash/receipt entries deletable even after PC bundle absorption,
-                // without marking live bank or pending rows from other sources as phone-local.
-                if entry.source.caseInsensitiveCompare("Cash") == .orderedSame {
-                    localKeys.insert(fp)
-                    if entryByFP[fp] == nil { entryByFP[fp] = entry.id }
-                }
-                continue
+                guard phoneCopies.contains(fp) else { continue }
+            } else {
+                localItems.append(item)
             }
-            localItems.append(item)
-            localKeys.insert(fp)
-            if entryByFP[fp] == nil { entryByFP[fp] = entry.id }
-        }
-
-        for entry in modifications.importedEntries {
-            let item = entry.asBudgetItem(config: config, layers: layers)
-            let fp = CategoryOverride.transactionFingerprint(for: item)
-            if let remaining = basePool[fp], remaining > 0 {
-                basePool[fp] = remaining - 1
-                superseded += 1
-                continue
-            }
-            localItems.append(item)
             localKeys.insert(fp)
             if entryByFP[fp] == nil { entryByFP[fp] = entry.id }
         }

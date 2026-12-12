@@ -377,6 +377,26 @@ struct V06FeaturesTests {
         #expect(afterDelete.allItems.isEmpty)
     }
 
+    @Test("Deleting an echoed import keeps an identical bank payment")
+    func importedCopyDeletion() {
+        let entry = ManualEntry(date: "2040-01-01", source: "Test account", merchant: "Sample",
+                                amount: 100, group: "Living", category: "Dining", origin: .csvImport)
+        let echo = entry.asBudgetItem(config: Self.sampleConfig, layers: Self.sampleLayers)
+        let fp = CategoryOverride.transactionFingerprint(for: echo)
+        let synced = LocalDataApplier.apply(
+            baseItems: [echo], modifications: LocalModifications(importedEntries: [entry]),
+            config: Self.sampleConfig, layers: Self.sampleLayers
+        )
+        #expect(synced.localEntryByFingerprint[fp] == entry.id)
+        var bank = echo
+        bank.isManual = nil
+        let after = LocalDataApplier.apply(
+            baseItems: [bank, echo], modifications: LocalModifications(deletedEntryFingerprintCounts: [fp: 1]),
+            config: Self.sampleConfig, layers: Self.sampleLayers
+        )
+        #expect(after.allItems == [bank])
+    }
+
     @Test("PaydayBreakdown reconciles strictly to Day-to-day layer within active cycle and excludes Subscriptions")
     func paydayBreakdownReconcilesToDayToDay() {
         let timeline = [
